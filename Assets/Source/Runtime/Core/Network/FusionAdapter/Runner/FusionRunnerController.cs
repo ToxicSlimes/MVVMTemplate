@@ -32,6 +32,8 @@ namespace Core.Network.FusionAdapter.Runner
         private NetworkRunner _runner;
         private NetworkSceneManagerDefault _sceneManager;
         private ReflexNetworkObjectProvider _objectProvider;
+        private Func<byte[], bool> _acceptConnection;
+        private Action<NetworkPlayerId, byte[]> _playerConnected;
         private bool _disposed;
         private bool _isStarting;
         private bool _generationValid;
@@ -92,19 +94,20 @@ namespace Core.Network.FusionAdapter.Runner
 
             try
             {
-                StartGameArgs args;
+                NetworkStartResult result;
                 try
                 {
                     CreateRunnerObject();
-                    args = BuildStartGameArgs(request, cancellationToken);
+                    var args = BuildStartGameArgs(request, cancellationToken);
+                    _acceptConnection = request.AcceptConnection;
+                    _playerConnected = request.PlayerConnected;
+                    result = (await _runner.StartGame(args)).ToCore();
                 }
                 catch
                 {
                     DestroyRunnerObject();
                     throw;
                 }
-
-                var result = (await _runner.StartGame(args)).ToCore();
 
                 if (!result.IsOk)
                 {
@@ -177,11 +180,47 @@ namespace Core.Network.FusionAdapter.Runner
             _activePlayers.Clear();
         }
 
+        protected override void OnConnectRequest(NetworkRunner runner, NetworkRunnerCallbackArgs.ConnectRequest request, byte[] token)
+        {
+            if (!ReferenceEquals(runner, _runner) || !_generationValid)
+            {
+                request.Refuse();
+                return;
+            }
+
+            var acceptConnection = _acceptConnection;
+            if (acceptConnection == null) return;
+
+            request.Refuse();
+            try
+            {
+                if (acceptConnection(token)) request.Accept();
+            }
+            catch (Exception)
+            {
+                _logger.Warn("[Network] Проверка допуска подключения завершилась ошибкой.");
+            }
+        }
+
         protected override void OnPlayerJoined(NetworkRunner runner, PlayerRef player)
         {
             if (runner == null || !ReferenceEquals(runner, _runner) || !_generationValid) return;
-            RebuildActivePlayers();
             var id = player.ToCore();
+            if (runner.IsServer && _playerConnected is { } playerConnected)
+            {
+                try
+                {
+                    playerConnected(id, runner.GetPlayerConnectionToken(player));
+                }
+                catch (Exception)
+                {
+                    if (player != runner.LocalPlayer) runner.Disconnect(player);
+                    _logger.Warn("[Network] Обработка подключения игрока завершилась ошибкой.");
+                    return;
+                }
+            }
+
+            RebuildActivePlayers();
             _mediator.Publish(new NetworkPlayerJoinedNotification(id, player == runner.LocalPlayer, SessionGeneration)).Forget();
         }
 
@@ -239,6 +278,8 @@ namespace Core.Network.FusionAdapter.Runner
                 ObjectProvider = _objectProvider,
                 IsVisible = request.IsVisible,
                 IsOpen = request.IsOpen,
+                ConnectionToken = request.ConnectionToken,
+                EnableClientSessionCreation = request.EnableClientSessionCreation,
                 StartGameCancellationToken = cancellationToken
             };
 
@@ -320,6 +361,8 @@ namespace Core.Network.FusionAdapter.Runner
         {
             if (!_generationValid) return;
             _generationValid = false;
+            _acceptConnection = null;
+            _playerConnected = null;
             SessionGeneration++;
         }
 

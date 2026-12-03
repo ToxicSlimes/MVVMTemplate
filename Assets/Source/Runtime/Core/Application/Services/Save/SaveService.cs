@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading;
 using Core.Abstractions.Results;
 using Core.Abstractions.Services;
@@ -20,11 +21,13 @@ namespace Core.Application.Services.Save
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
-        public UniTask<bool> ExistsAsync(string slot, CancellationToken ct = default)
+        public async UniTask<bool> ExistsAsync(string slot, CancellationToken ct = default)
         {
-            return IsSlotValid(slot)
-                ? _store.ExistsAsync(slot, ct)
-                : UniTask.FromResult(false);
+            if (!IsSlotValid(slot)) return false;
+            if (await _store.ExistsAsync(slot, ct)) return true;
+            var copies = await _store.LoadCopiesAsync(slot, ct);
+            if (!copies.IsSuccess) throw new IOException(copies.Message);
+            return !copies.Value.AreBothMissing;
         }
 
         public async UniTask<OperationResult> SaveAsync<TSnapshot>(

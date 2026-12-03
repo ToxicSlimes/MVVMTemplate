@@ -62,9 +62,9 @@ namespace Core.Infrastructure.Services.Save
                     () =>
                     {
                         EnsurePathStillSafe(pathKey, path);
-                        return new RawSaveCopies(
-                            ReadCopy(EnsureDerivedPathSafe(path), pathKey),
-                            ReadCopy(EnsureDerivedPathSafe(path + BackupSuffix), pathKey + BackupSuffix));
+                        var primary = ReadCopy(EnsureDerivedPathSafe(path), pathKey, out var primaryMissing);
+                        var backup = ReadCopy(EnsureDerivedPathSafe(path + BackupSuffix), pathKey + BackupSuffix, out var backupMissing);
+                        return new RawSaveCopies(primary, backup, primaryMissing && backupMissing);
                     },
                     cancellationToken: ct);
                 return OperationResult<RawSaveCopies>.Success(copies);
@@ -240,13 +240,11 @@ namespace Core.Infrastructure.Services.Save
         private SemaphoreSlim GetLock(string path) =>
             _locks.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
 
-        private static OperationResult<byte[]> ReadCopy(string path, string displayPath)
+        private static OperationResult<byte[]> ReadCopy(string path, string displayPath, out bool missing)
         {
+            missing = false;
             try
             {
-                if (File.Exists(path) == false)
-                    return OperationResult<byte[]>.Failure($"Save file not found: {displayPath}");
-
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                 if (stream.Length > MaxSaveFileSizeBytes)
                     return OperationResult<byte[]>.Failure(
@@ -263,6 +261,11 @@ namespace Core.Infrastructure.Services.Save
                 }
 
                 return OperationResult<byte[]>.Success(bytes);
+            }
+            catch (IOException exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                missing = true;
+                return OperationResult<byte[]>.Failure($"Save file not found: {displayPath}");
             }
             catch (Exception exception)
             {

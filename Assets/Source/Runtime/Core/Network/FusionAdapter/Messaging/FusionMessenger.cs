@@ -247,7 +247,9 @@ namespace Core.Network.FusionAdapter.Messaging
             if (runner.IsServer || runner.IsSharedModeMasterClient)
                 return transportSender;
 
-            return routeArg != 0 ? PlayerRef.FromEncoded(routeArg) : transportSender;
+            return runner.GameMode == GameMode.Client || routeArg != 0
+                ? PlayerRef.FromEncoded(routeArg)
+                : transportSender;
         }
 
         private NetworkRunner RequireRunner()

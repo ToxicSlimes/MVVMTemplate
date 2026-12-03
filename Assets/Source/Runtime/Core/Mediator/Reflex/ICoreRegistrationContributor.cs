@@ -16,5 +16,6 @@ namespace Core.DependencyInjection
     public interface ICoreStartupContributor
     {
         void Initialize(Container container);
+        bool TryStart(Container container) => false;
     }
 }

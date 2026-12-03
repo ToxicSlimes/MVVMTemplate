@@ -36,9 +36,11 @@ public class ProjectInstaller : MonoBehaviour, IInstaller
 
   private static void Boot(Container container)
   {
+    IReadOnlyList<ICoreRegistrationContributor> contributors = Array.Empty<ICoreRegistrationContributor>();
     if (container.HasBinding<IReadOnlyList<ICoreRegistrationContributor>>())
     {
-      foreach (var contributor in container.Resolve<IReadOnlyList<ICoreRegistrationContributor>>())
+      contributors = container.Resolve<IReadOnlyList<ICoreRegistrationContributor>>();
+      foreach (var contributor in contributors)
       {
         if (contributor is ICoreStartupContributor startup)
           startup.Initialize(container);
@@ -48,6 +50,11 @@ public class ProjectInstaller : MonoBehaviour, IInstaller
     if (container.HasBinding<GatewayServerIngress>())
     {
       container.Resolve<GatewayServerIngress>();
+    }
+
+    foreach (var contributor in contributors)
+    {
+      if (contributor is ICoreStartupContributor startup && startup.TryStart(container)) return;
     }
 
     container.Resolve<IGameStateMachine>().Enter<BootstrapState>();
