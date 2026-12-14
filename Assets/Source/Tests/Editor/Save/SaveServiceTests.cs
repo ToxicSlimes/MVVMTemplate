@@ -12,6 +12,27 @@ namespace Core.Tests.Application.Save
     public sealed class SaveServiceTests
     {
         [Test]
+        public async Task ExistsAsync_DistinguishesEmptySlotFromBackupOnly()
+        {
+            var store = new MemoryRawSaveStore();
+            var service = new SaveService(store, new IntCodec(), new TestLogger());
+
+            Assert.That(await service.ExistsAsync("slot-1"), Is.False);
+            store.Backup = new byte[] { 7 };
+            Assert.That(await service.ExistsAsync("slot-1"), Is.True);
+        }
+
+        [Test]
+        public void ExistsAsync_DoesNotTreatStoreFailureAsEmptySlot()
+        {
+            var store = new MemoryRawSaveStore { ReadFailure = "storage unavailable" };
+            var service = new SaveService(store, new IntCodec(), new TestLogger());
+
+            var error = Assert.ThrowsAsync<System.IO.IOException>(async () => { await service.ExistsAsync("slot-1"); });
+            Assert.That(error.Message, Is.EqualTo(store.ReadFailure));
+        }
+
+        [Test]
         public async Task SaveThenLoad_RoundTripsThroughStoreAndCodec()
         {
             var store = new MemoryRawSaveStore();
@@ -63,6 +84,7 @@ namespace Core.Tests.Application.Save
         {
             public byte[] Primary;
             public byte[] Backup;
+            public string ReadFailure;
 
             public UniTask<bool> ExistsAsync(string pathKey, CancellationToken ct = default) =>
                 UniTask.FromResult(Primary != null);
@@ -71,6 +93,9 @@ namespace Core.Tests.Application.Save
                 string pathKey,
                 CancellationToken ct = default)
             {
+                if (ReadFailure != null)
+                    return UniTask.FromResult(OperationResult<RawSaveCopies>.Failure(ReadFailure));
+
                 var primary = Primary == null
                     ? OperationResult<byte[]>.Failure("primary missing")
                     : OperationResult<byte[]>.Success(Primary);
@@ -78,7 +103,7 @@ namespace Core.Tests.Application.Save
                     ? OperationResult<byte[]>.Failure("backup missing")
                     : OperationResult<byte[]>.Success(Backup);
                 return UniTask.FromResult(OperationResult<RawSaveCopies>.Success(
-                    new RawSaveCopies(primary, backup)));
+                    new RawSaveCopies(primary, backup, areBothMissing: Primary == null && Backup == null)));
             }
 
             public UniTask<OperationResult> SaveAsync(string pathKey, byte[] data, CancellationToken ct = default)

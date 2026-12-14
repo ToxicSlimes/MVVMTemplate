@@ -80,6 +80,38 @@ namespace Core.Tests.Infrastructure.Save
         }
 
         [TestCase("slot.bak")]
+        [TestCase("slot.tmp/child.sav")]
+        [TestCase("../outside.sav")]
+        [TestCase("/outside.sav")]
+        [TestCase("saves/")]
+        public async Task SaveService_ExistsAsyncReturnsFalseForRejectedSlot(string slot)
+        {
+            var codec = new VersionedJsonSnapshotCodec(new JsonSnapshotMigrationPipeline(
+                Array.Empty<IJsonSnapshotMigration>(), currentVersion: 1));
+            var saves = new SaveService(_store, codec, new TestLogger());
+
+            Assert.That(await saves.ExistsAsync(slot), Is.False);
+            Assert.That((await _store.LoadCopiesAsync(slot)).IsSuccess, Is.False);
+            Assert.That((await saves.LoadAsync<int>(slot)).IsSuccess, Is.False);
+        }
+
+        [Test]
+        public async Task SaveOperations_RejectEmbeddedNullWithoutThrowing()
+        {
+            const string slot = "local/bad\0slot";
+            var codec = new VersionedJsonSnapshotCodec(new JsonSnapshotMigrationPipeline(
+                Array.Empty<IJsonSnapshotMigration>(), currentVersion: 1));
+            var saves = new SaveService(_store, codec, new TestLogger());
+
+            Assert.That(await saves.ExistsAsync(slot), Is.False);
+            Assert.That(await _store.ExistsAsync(slot), Is.False);
+            Assert.That((await _store.LoadCopiesAsync(slot)).IsSuccess, Is.False);
+            Assert.That((await saves.SaveAsync(slot, 3)).IsSuccess, Is.False);
+            Assert.That((await saves.DeleteAsync(slot)).IsSuccess, Is.False);
+            Assert.That(Directory.GetFileSystemEntries(_root), Is.Empty);
+        }
+
+        [TestCase("slot.bak")]
         [TestCase("slot.tmp")]
         [TestCase("SLOT.BAK")]
         [TestCase("slot.bak/child.sav")]

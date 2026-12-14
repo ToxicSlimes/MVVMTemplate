@@ -50,7 +50,11 @@ namespace Core.Infrastructure.Services.Save
             string pathKey,
             CancellationToken ct = default)
         {
-            if (TryResolveSlot(pathKey, out var path) == false)
+            if (IsSlotSyntaxValid(pathKey) == false)
+                return new OperationResult<RawSaveCopies>(RawSaveCopies.RejectedSlot, false,
+                    $"Unsafe or reserved save path: {pathKey}");
+
+            if (FilePathUtility.TryResolve(_rootPath, pathKey, out var path) == false)
                 return OperationResult<RawSaveCopies>.Failure($"Unsafe or reserved save path: {pathKey}");
 
             var gate = GetLock(path);
@@ -175,13 +179,15 @@ namespace Core.Infrastructure.Services.Save
         {
             path = null;
 
-            if (string.IsNullOrWhiteSpace(pathKey) ||
-                HasUnsafeSegment(pathKey) ||
-                HasReservedSegment(pathKey))
-                return false;
-
-            return FilePathUtility.TryResolve(_rootPath, pathKey, out path);
+            return IsSlotSyntaxValid(pathKey) && FilePathUtility.TryResolve(_rootPath, pathKey, out path);
         }
+
+        private static bool IsSlotSyntaxValid(string pathKey) =>
+            !string.IsNullOrWhiteSpace(pathKey) &&
+            pathKey[pathKey.Length - 1] is not ('/' or '\\') &&
+            !HasUnsafeSegment(pathKey) &&
+            !HasReservedSegment(pathKey) &&
+            !Path.IsPathRooted(pathKey);
 
         private static bool HasReservedSegment(string pathKey)
         {

@@ -26,7 +26,11 @@ namespace Core.Application.Services.Save
             if (!IsSlotValid(slot)) return false;
             if (await _store.ExistsAsync(slot, ct)) return true;
             var copies = await _store.LoadCopiesAsync(slot, ct);
-            if (!copies.IsSuccess) throw new IOException(copies.Message);
+            if (!copies.IsSuccess)
+            {
+                if (copies.Value.IsRejectedSlot) return false;
+                throw new IOException(copies.Message);
+            }
             return !copies.Value.AreBothMissing;
         }
 
