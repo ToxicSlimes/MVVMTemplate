@@ -19,6 +19,7 @@ namespace Core.Network.FusionAdapter.Input
         private readonly List<PlayerRef> _players = new();
 
         private IFusionInputWriter _writer;
+        private NetworkRunner _cacheRunner;
 
         public FusionInputSource(INetworkRunnerAccessor accessor)
         {
@@ -67,19 +68,22 @@ namespace Core.Network.FusionAdapter.Input
 
         public void Dispose()
         {
+            _cacheRunner = null;
+            _players.Clear();
             _writer?.Dispose();
             _writer = null;
         }
 
         protected override void OnInput(NetworkRunner runner, NetworkInput input)
         {
+            if (!ObserveRunner(runner) || !_accessor.IsRunning) return;
             _writer?.Write(input);
             RefreshSnapshots(runner, PlayerRef.None);
         }
 
         protected override void OnInputMissing(NetworkRunner runner, PlayerRef player, NetworkInput input)
         {
-            if (_writer == null || !RepeatLastInputOnMissing)
+            if (!ObserveRunner(runner) || !_accessor.IsRunning || _writer == null || !RepeatLastInputOnMissing)
             {
                 return;
             }
@@ -90,19 +94,36 @@ namespace Core.Network.FusionAdapter.Input
 
         protected override void OnPlayerJoined(NetworkRunner runner, PlayerRef player)
         {
+            if (!ObserveRunner(runner)) return;
             RebuildPlayers(runner);
         }
 
         protected override void OnPlayerLeft(NetworkRunner runner, PlayerRef player)
         {
+            if (!ObserveRunner(runner)) return;
             RebuildPlayers(runner);
             _writer?.Forget(player);
         }
 
         protected override void OnShutdown(NetworkRunner runner, ShutdownReason shutdownReason)
         {
+            if (ReferenceEquals(runner, null) || !ReferenceEquals(runner, _cacheRunner)) return;
+            var current = _accessor.Runner;
+            if (!ReferenceEquals(current, null) && !ReferenceEquals(runner, current)) return;
+            _cacheRunner = null;
             _players.Clear();
             _writer?.ClearCache();
+        }
+
+        private bool ObserveRunner(NetworkRunner runner)
+        {
+            if (runner == null || !ReferenceEquals(runner, _accessor.Runner)) return false;
+            if (ReferenceEquals(runner, _cacheRunner)) return true;
+
+            _cacheRunner = runner;
+            _players.Clear();
+            _writer?.ClearCache();
+            return ReferenceEquals(runner, _accessor.Runner) && ReferenceEquals(runner, _cacheRunner);
         }
 
         /// <summary>
@@ -112,7 +133,7 @@ namespace Core.Network.FusionAdapter.Input
         /// </summary>
         private void RefreshSnapshots(NetworkRunner runner, PlayerRef skip)
         {
-            if (_writer == null || !RepeatLastInputOnMissing)
+            if (!_accessor.IsRunning || !ReferenceEquals(runner, _accessor.Runner) || _writer == null || !RepeatLastInputOnMissing)
             {
                 return;
             }
@@ -124,6 +145,7 @@ namespace Core.Network.FusionAdapter.Input
 
             for (var i = 0; i < _players.Count; i++)
             {
+                if (!_accessor.IsRunning || !ReferenceEquals(runner, _accessor.Runner)) return;
                 if (_players[i] == skip)
                 {
                     continue;

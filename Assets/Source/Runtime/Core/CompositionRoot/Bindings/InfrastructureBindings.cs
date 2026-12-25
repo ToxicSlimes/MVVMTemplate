@@ -34,6 +34,7 @@ using Core.Infrastructure.Services.Logging;
 using Core.Presentation.MVVM.Models.Inventory;
 using Core.Infrastructure.Services.Platform;
 using Core.Infrastructure.Services.Config;
+using Core.Infrastructure.Services.Data;
 using Core.Infrastructure.Services.Cache;
 using Core.Domain.Models.Cache;
 using Core.Abstractions.Popup;
@@ -163,7 +164,10 @@ public static class InfrastructureBindings
 
   private static ContainerBuilder AddCoreServices(this ContainerBuilder builder)
   {
-    builder.AddSingleton(typeof(PrefsService), typeof(IPrefsService));
+    builder.AddSingleton(typeof(PrefsService), typeof(PrefsService), typeof(IPrefsService));
+    builder.AddSingleton<ISettingsService>(container => new SettingsService(
+      container.Resolve<PrefsService>(), container.Resolve<IEnumerable<ISettingsParticipant>>(),
+      container.Resolve<IAudioService>() as AudioService));
     builder.AddSingleton(typeof(LoadSceneService), typeof(ILoadSceneService));
     builder.AddSingleton(typeof(DataPreloadService), typeof(IDataPreloadService));
     builder.AddSingleton<IAdsService>(_ => new NullAdsService());

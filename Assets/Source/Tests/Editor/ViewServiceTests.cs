@@ -16,6 +16,39 @@ namespace Core.Tests.Infrastructure.MVVM
     public sealed class ViewServiceTests
     {
         [Test]
+        public async Task RejectedBeforeActivationNeverHidesTheSharedModel()
+        {
+            var view = new FakeView(new FirstViewModel());
+            var factory = new FakeViewFactory(view);
+            var service = new ViewService(factory, new FakeViewAnimator());
+            var result = await service.ShowAsync<FirstViewModel>(new ViewShowParams { CanShow = () => false });
+            Assert.That(result, Is.Null);
+            Assert.That(view.HideCount, Is.Zero);
+            Assert.That(factory.Destroyed, Is.EqualTo(new[] { view }));
+            Assert.That(service.ActiveViews, Is.Empty);
+        }
+
+        [Test]
+        public async Task HideAsync_FailedHideReleasesExactViewAndPropagatesError()
+        {
+            var failure = new InvalidOperationException("failed to hide");
+            var first = new FakeView(new FirstViewModel()) { HideError = failure };
+            var next = new FakeView(new FirstViewModel());
+            var factory = new FakeViewFactory(first, next);
+            var service = new ViewService(factory, new FakeViewAnimator());
+            await service.ShowAsync<FirstViewModel>();
+            Exception caught = null;
+            try { await service.HideAsync(first); }
+            catch (InvalidOperationException error) { caught = error; }
+            Assert.That(caught, Is.SameAs(failure));
+            Assert.That(factory.Destroyed, Is.EqualTo(new[] { first }));
+            Assert.That(service.CurrentView, Is.Null);
+            Assert.That(await service.ShowAsync<FirstViewModel>(), Is.SameAs(next));
+            await service.HideAsync(first);
+            Assert.That(factory.Destroyed, Is.EqualTo(new[] { first }));
+        }
+
+        [Test]
         public async Task GoBackAsync_HidesCurrentViewExactlyOnce()
         {
             var first = new FakeView(new FirstViewModel());
@@ -123,6 +156,7 @@ namespace Core.Tests.Infrastructure.MVVM
 
             public bool IsPersistent { get; }
             public IViewModel ViewModel { get; }
+            public Exception HideError { get; set; }
             public int HideCount { get; private set; }
 
             public FakeView(IViewModel viewModel, bool isPersistent = false, UniTaskCompletionSource showAnimation = null)
@@ -137,6 +171,7 @@ namespace Core.Tests.Infrastructure.MVVM
             public UniTask HideAsync()
             {
                 HideCount++;
+                if (HideError != null) throw HideError;
                 return UniTask.CompletedTask;
             }
 

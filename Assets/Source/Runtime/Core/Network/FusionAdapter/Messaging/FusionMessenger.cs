@@ -84,6 +84,7 @@ namespace Core.Network.FusionAdapter.Messaging
 
         protected override void OnReliableDataReceived(NetworkRunner runner, PlayerRef player, ReliableKey key, ReadOnlySpan<byte> data)
         {
+            if (!IsCurrent(runner)) return;
             key.GetInts(out var magic, out var typeId, out var routeCode, out var routeArg);
 
             if (magic != ChannelMagic)
@@ -97,7 +98,7 @@ namespace Core.Network.FusionAdapter.Messaging
             {
                 case NetworkMessageRoute.RelayToAll:
                     RelayToAll(runner, typeId, player, payload);
-                    Dispatch(typeId, player.ToCore(), payload);
+                    Dispatch(runner, typeId, player.ToCore(), payload);
                     break;
 
                 case NetworkMessageRoute.RelayToPlayer:
@@ -105,7 +106,7 @@ namespace Core.Network.FusionAdapter.Messaging
                     break;
 
                 default:
-                    Dispatch(typeId, ResolveOrigin(runner, player, routeArg).ToCore(), payload);
+                    Dispatch(runner, typeId, ResolveOrigin(runner, player, routeArg).ToCore(), payload);
                     break;
             }
         }
@@ -121,7 +122,7 @@ namespace Core.Network.FusionAdapter.Messaging
                 runner.SendReliableDataToServer(BuildKey(typeId, NetworkMessageRoute.RelayToAll), payload);
             }
 
-            Dispatch(typeId, runner.LocalPlayer.ToCore(), payload);
+            if (IsCurrent(runner)) Dispatch(runner, typeId, runner.LocalPlayer.ToCore(), payload);
         }
 
         private void SendToPlayer(NetworkRunner runner, int typeId, NetworkPlayerId targetPlayer, byte[] payload)
@@ -130,7 +131,7 @@ namespace Core.Network.FusionAdapter.Messaging
 
             if (target == runner.LocalPlayer)
             {
-                Dispatch(typeId, runner.LocalPlayer.ToCore(), payload);
+                Dispatch(runner, typeId, runner.LocalPlayer.ToCore(), payload);
                 return;
             }
 
@@ -149,7 +150,7 @@ namespace Core.Network.FusionAdapter.Messaging
         {
             if (runner.IsServer || runner.IsSharedModeMasterClient)
             {
-                Dispatch(typeId, runner.LocalPlayer.ToCore(), payload);
+                Dispatch(runner, typeId, runner.LocalPlayer.ToCore(), payload);
                 return;
             }
 
@@ -180,7 +181,7 @@ namespace Core.Network.FusionAdapter.Messaging
         {
             if (target == runner.LocalPlayer)
             {
-                Dispatch(typeId, origin.ToCore(), payload);
+                Dispatch(runner, typeId, origin.ToCore(), payload);
                 return;
             }
 
@@ -193,6 +194,7 @@ namespace Core.Network.FusionAdapter.Messaging
 
             foreach (var player in runner.ActivePlayers)
             {
+                if (!IsCurrent(runner)) return;
                 if (player == runner.LocalPlayer || player == excluded)
                 {
                     continue;
@@ -202,8 +204,9 @@ namespace Core.Network.FusionAdapter.Messaging
             }
         }
 
-        private void Dispatch(int typeId, NetworkPlayerId sender, byte[] payload)
+        private void Dispatch(NetworkRunner runner, int typeId, NetworkPlayerId sender, byte[] payload)
         {
+            if (!IsCurrent(runner)) return;
             if (!_handlers.TryGetValue(typeId, out var list) || list.Count == 0)
             {
                 return;
@@ -220,9 +223,13 @@ namespace Core.Network.FusionAdapter.Messaging
 
             for (var i = 0; i < snapshot.Length; i++)
             {
+                if (!IsCurrent(runner)) return;
                 snapshot[i](sender, message);
             }
         }
+
+        private bool IsCurrent(NetworkRunner runner) =>
+            runner != null && ReferenceEquals(runner, _accessor.Runner) && _accessor.IsRunning;
 
         private static bool CanReachPeersDirectly(NetworkRunner runner) =>
             runner.GameMode == GameMode.Shared || runner.IsServer;

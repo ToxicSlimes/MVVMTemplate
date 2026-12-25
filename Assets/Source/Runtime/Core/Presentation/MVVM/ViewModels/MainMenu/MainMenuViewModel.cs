@@ -73,7 +73,7 @@ namespace Core.Presentation.MVVM.ViewModels.MainMenu
             MultiplayerCommand = new ReactiveCommand<Unit>(_ => OnMultiplayer().Forget());
             MultiplayerCommand.AddTo(ref Disposables);
 
-            QuitCommand = new ReactiveCommand<Unit>(_ => OnQuit());
+            QuitCommand = new ReactiveCommand<Unit>(_ => OnQuit().Forget());
             QuitCommand.AddTo(ref Disposables);
         }
 
@@ -104,13 +104,9 @@ namespace Core.Presentation.MVVM.ViewModels.MainMenu
             await _mediator.Send(new ShowViewRequest<MatchmakingToolkitView, MatchmakingViewModel>());
         }
 
-        private static void OnQuit()
+        private async UniTaskVoid OnQuit()
         {
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#else
-            UnityEngine.Application.Quit();
-#endif
+            await _mediator.Send(new QuitApplicationCommand());
         }
 
         public override void Dispose()

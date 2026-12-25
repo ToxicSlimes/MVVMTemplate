@@ -148,10 +148,7 @@ namespace Core.Presentation.MVVM.Views.Settings
         {
             if (_resolutionDropdown != null)
             {
-                _resolutionDropdown.choices = Screen.resolutions
-                    .Select(r => $"{r.width}x{r.height}")
-                    .Distinct()
-                    .ToList();
+                _resolutionDropdown.choices = ViewModel.ResolutionChoices.ToList();
             }
 
             if (_qualityDropdown != null)
@@ -263,7 +260,19 @@ namespace Core.Presentation.MVVM.Views.Settings
 
         private void BindVideo(ref DisposableBag disposables)
         {
-            Bind(_resolutionDropdown, ViewModel.ResolutionIndex, ref disposables);
+            if (_resolutionDropdown != null)
+            {
+                var dropdown = _resolutionDropdown;
+                ViewModel.ResolutionIndex.Subscribe(this, static (rawIndex, self) =>
+                {
+                    var index = self.ViewModel.GetResolutionChoiceIndex(rawIndex);
+                    self._resolutionDropdown.SetValueWithoutNotify(index >= 0 ? self._resolutionDropdown.choices[index] : null);
+                }).AddTo(ref disposables);
+                EventCallback<ChangeEvent<string>> onResolution = evt =>
+                    ViewModel.SelectResolutionChoice(dropdown.choices.IndexOf(evt.newValue));
+                dropdown.RegisterValueChangedCallback(onResolution);
+                disposables.Add(Disposable.Create(() => dropdown.UnregisterValueChangedCallback(onResolution)));
+            }
             BindEnum(_qualityDropdown, ViewModel.Quality, ref disposables);
             Bind(_fullscreenToggle, ViewModel.IsFullscreen, ref disposables);
             Bind(_vsyncToggle, ViewModel.IsVSync, ref disposables);

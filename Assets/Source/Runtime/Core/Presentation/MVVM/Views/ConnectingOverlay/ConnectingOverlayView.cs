@@ -26,7 +26,8 @@ namespace Core.Presentation.MVVM.Views.ConnectingOverlay
             BindText(_titleText, TitleLabel);
 
             Bind(_statusText, ViewModel.StatusText, ref disposables);
-            BindFill(_progressFill, ViewModel.Progress, ref disposables);
+            if (_progressFill != null)
+                _progressFill.transform.parent.gameObject.SetActive(false);
             Bind(_cancelButton, ViewModel.CancelCommand, ref disposables);
         }
     }

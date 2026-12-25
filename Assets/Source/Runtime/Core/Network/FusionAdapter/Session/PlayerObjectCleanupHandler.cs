@@ -72,6 +72,11 @@ namespace Core.Network.FusionAdapter.Session
                 return;
             }
 
+            if (_accessor.Runner.GameMode == GameMode.Shared && !player.HasStateAuthority)
+            {
+                return;
+            }
+
             _logger.Info("[Network] Player {0} left, objects cleaned up", player.Nickname.Value);
             _accessor.Runner.Despawn(player.Object);
         }

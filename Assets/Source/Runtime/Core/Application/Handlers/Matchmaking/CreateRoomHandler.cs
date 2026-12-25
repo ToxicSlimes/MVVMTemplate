@@ -33,7 +33,8 @@ namespace Core.Application.Handlers.Matchmaking
                     RoomCodeGenerator.Generate(),
                     command.Nickname,
                     CreatingStatus,
-                    ct);
+                    ct,
+                    command.OnStartingRoom);
 
                 if (result.IsOk || result.ShutdownReason != NetworkShutdownReason.GameIdAlreadyExists)
                 {

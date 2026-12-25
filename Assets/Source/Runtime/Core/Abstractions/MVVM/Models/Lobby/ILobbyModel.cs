@@ -15,6 +15,8 @@ namespace Core.Abstractions.MVVM.Models.Lobby
 
         string Nickname { get; }
         string RoomCode { get; }
+        long? RoomSessionGeneration { get; }
+        long? UnreadyRoomGeneration { get; set; }
         SessionPhase Phase { get; }
         int CountdownSeconds { get; }
         IReadOnlyList<LobbyPlayerInfo> Roster { get; }
@@ -24,7 +26,9 @@ namespace Core.Abstractions.MVVM.Models.Lobby
         bool CanStart { get; }
         string StatusText { get; }
         bool IsBusy { get; }
+        Action CancelManualConnection { get; set; }
 
         void SetNickname(string nickname);
+        void SetNetworkRoom(string roomCode, bool isHost, long sessionGeneration);
     }
 }

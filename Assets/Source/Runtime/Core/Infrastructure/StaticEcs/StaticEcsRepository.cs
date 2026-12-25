@@ -10,16 +10,26 @@ namespace Core.Infrastructure.StaticEcs
     /// <remarks>Construct after the world is created, for example from <see cref="INetworkStaticEcsFeature.Configure"/>.</remarks>
     public abstract class StaticEcsRepository<TWorld> where TWorld : struct, IWorldType
     {
-        protected StaticEcsRepository()
+        private readonly bool _allowDeferredWorld;
+
+        protected StaticEcsRepository() : this(allowDeferredWorld: false) { }
+
+        protected StaticEcsRepository(bool allowDeferredWorld)
         {
-            if (World<TWorld>.Status == WorldStatus.NotCreated)
+            if (!allowDeferredWorld && World<TWorld>.Status == WorldStatus.NotCreated)
                 throw new InvalidOperationException("The StaticEcs world is not created.");
+            _allowDeferredWorld = allowDeferredWorld;
         }
 
-        protected World<TWorld>.Entity CreateEntity() => World<TWorld>.NewEntity<Default>();
+        protected World<TWorld>.Entity CreateEntity() => CreateEntity<Default>();
 
-        protected World<TWorld>.Entity CreateEntity<TEntityType>() where TEntityType : struct, IEntityType =>
-            World<TWorld>.NewEntity<TEntityType>();
+        protected World<TWorld>.Entity CreateEntity<TEntityType>() where TEntityType : struct, IEntityType
+        {
+            if (_allowDeferredWorld && !World<TWorld>.IsWorldInitialized)
+                throw new InvalidOperationException("The StaticEcs world is not initialized.");
+
+            return World<TWorld>.NewEntity<TEntityType>();
+        }
 
         protected bool RemoveEntity(World<TWorld>.Entity entity) => entity.Destroy();
 

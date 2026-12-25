@@ -1,3 +1,4 @@
+using System;
 using Core.Mediator.Abstractions;
 
 namespace Core.Application.Commands.Matchmaking
@@ -10,11 +11,18 @@ namespace Core.Application.Commands.Matchmaking
     {
         public readonly string RoomCode;
         public readonly string Nickname;
+        public readonly Action<string> OnStartingRoom;
 
         public JoinRoomCommand(string roomCode, string nickname)
+            : this(roomCode, nickname, null)
+        {
+        }
+
+        public JoinRoomCommand(string roomCode, string nickname, Action<string> onStartingRoom)
         {
             RoomCode = roomCode;
             Nickname = nickname;
+            OnStartingRoom = onStartingRoom;
         }
     }
 }

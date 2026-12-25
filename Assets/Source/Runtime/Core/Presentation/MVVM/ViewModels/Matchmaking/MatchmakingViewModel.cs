@@ -1,13 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Core.Abstractions.MVVM.Models.Lobby;
 using Core.Abstractions.MVVM.ViewModels;
+using Core.Abstractions.MVVM.Views;
 using Core.Application.Commands.Common;
 using Core.Application.Commands.Matchmaking;
 using Core.Application.Handlers.Matchmaking;
 using Core.Application.Requests.Views;
 using Core.Domain.Models.Lobby;
+using Core.Presentation.MVVM.ViewModels.ConnectingOverlay;
 using Core.Presentation.MVVM.ViewModels.LobbyRoom;
+using Core.Presentation.MVVM.Views.ConnectingOverlay;
 using Core.Presentation.MVVM.Views.LobbyRoom;
 using Core.Mediator.Abstractions;
 using Core.Mediator.Attributes;
@@ -19,7 +23,6 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
     [GenerateViewCommands]
     public class MatchmakingViewModel : DisposableObject, IVisibilityAware
     {
-        private const string CreatingStatus = "Creating room...";
         private const string MissingCodeStatus = "Enter a room code";
         private const string RefreshingStatus = "Refreshing sessions...";
         private const string BusyStatus = "Connecting, please wait...";
@@ -28,8 +31,15 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
         private readonly IMediator _mediator;
         private readonly Subject<Unit> _sessionsUpdated = new();
 
-        private bool _navigatedToRoom;
+        private bool _roomNavigationHandled;
+        private bool _openingRoom;
+        private string _observedRoomCode;
+        private long? _observedGeneration;
+        private int _roomVersion;
+        private long? _manualGeneration;
+        private Func<bool> _ownsNavigation;
         private bool _refreshInProgress;
+        private bool _manualConnectionInProgress;
 
         public ReactiveProperty<string> Nickname { get; }
         public ReactiveProperty<string> RoomCodeInput { get; }
@@ -50,6 +60,8 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
         {
             _model = model ?? throw new ArgumentNullException(nameof(model));
             _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
+            _observedRoomCode = _model.RoomCode;
+            _observedGeneration = _model.RoomSessionGeneration;
 
             Nickname = new ReactiveProperty<string>(_model.Nickname);
             RoomCodeInput = new ReactiveProperty<string>(string.Empty);
@@ -102,24 +114,54 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
         {
             Nickname.Value = _model.Nickname;
 
-            if (string.IsNullOrEmpty(_model.RoomCode))
+            if (_observedRoomCode != _model.RoomCode || _observedGeneration != _model.RoomSessionGeneration)
             {
-                _navigatedToRoom = false;
-                return;
+                _observedRoomCode = _model.RoomCode;
+                _observedGeneration = _model.RoomSessionGeneration;
+                _roomVersion++;
+                _roomNavigationHandled = false;
             }
 
-            if (_navigatedToRoom)
-            {
-                return;
-            }
-
-            _navigatedToRoom = true;
-            OpenRoom().Forget();
+            if (!_manualConnectionInProgress)
+                OpenRoom().Forget();
         }
 
-        private async UniTaskVoid OpenRoom()
+        private async UniTask OpenRoom()
         {
-            await _mediator.Send(new ShowViewRequest<LobbyRoomToolkitView, LobbyRoomViewModel>());
+            if (_openingRoom)
+                return;
+
+            _openingRoom = true;
+            try
+            {
+                while (!IsDisposed && !_roomNavigationHandled && !string.IsNullOrEmpty(_model.RoomCode))
+                {
+                    var version = _roomVersion;
+                    if (_observedGeneration.HasValue && (_observedGeneration == _model.UnreadyRoomGeneration ||
+                        (_observedGeneration == _manualGeneration && _ownsNavigation?.Invoke() != true)))
+                        return;
+                    if (!await _mediator.Send(new ShowViewRequest<LobbyRoomToolkitView, LobbyRoomViewModel>(
+                            () => !IsDisposed && version == _roomVersion)))
+                    {
+                        if (!IsDisposed && version == _roomVersion)
+                        {
+                            _roomNavigationHandled = true;
+                            return;
+                        }
+                        continue;
+                    }
+
+                    if (!IsDisposed && version == _roomVersion)
+                    {
+                        _roomNavigationHandled = true;
+                        return;
+                    }
+                }
+            }
+            finally
+            {
+                _openingRoom = false;
+            }
         }
 
         private void OnModelSessionsChanged() => _sessionsUpdated.OnNext(Unit.Default);
@@ -141,6 +183,9 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
         /// </remarks>
         private bool IsLaunching(bool updateStatus = true)
         {
+            if (_manualConnectionInProgress || _openingRoom)
+                return true;
+
             if (!IsBusy.Value)
             {
                 return false;
@@ -153,17 +198,17 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
 
         private async UniTaskVoid OnCreate()
         {
-            if (IsLaunching())
+            if (_refreshInProgress || IsLaunching())
             {
                 return;
             }
 
-            await _mediator.Send(new CreateRoomCommand(Nickname.Value));
+            await LaunchManualConnection(new CreateRoomCommand(Nickname.Value, OnStartingRoom));
         }
 
         private async UniTaskVoid OnJoin()
         {
-            if (IsLaunching())
+            if (_refreshInProgress || IsLaunching())
             {
                 return;
             }
@@ -174,7 +219,65 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
                 return;
             }
 
-            await _mediator.Send(new JoinRoomCommand(RoomCodeInput.Value, Nickname.Value));
+            await LaunchManualConnection(new JoinRoomCommand(RoomCodeInput.Value, Nickname.Value, OnStartingRoom));
+        }
+
+        private void OnStartingRoom(string roomCode)
+        {
+            _manualGeneration = _model.UnreadyRoomGeneration;
+        }
+
+        private async UniTask LaunchManualConnection(IRequest<Nothing> command, string selectedRoomCode = null)
+        {
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(LifetimeToken);
+            var token = attempt.Token;
+            var previousVersion = _roomVersion;
+            var previousManualGeneration = _manualGeneration;
+            _manualConnectionInProgress = true;
+            Action cancel = attempt.Cancel;
+            _model.CancelManualConnection = cancel;
+            var overlayClosed = false;
+            int? readyRoomVersion = null;
+            try
+            {
+                var parameters = ViewShowParams.Overlay().SetTransition(ViewTransitionStyle.None);
+                await _mediator.Send(new ShowViewRequest<ConnectingOverlayToolkitView, ConnectingOverlayViewModel>(
+                    () => !token.IsCancellationRequested, parameters, async ownsNavigation =>
+                    {
+                        _ownsNavigation = ownsNavigation;
+                        try
+                        {
+                            if (selectedRoomCode != null)
+                                RoomCodeInput.Value = selectedRoomCode;
+                            token.ThrowIfCancellationRequested();
+                            await _mediator.Send(command, token);
+                            if (_manualGeneration.HasValue && _manualGeneration != previousManualGeneration &&
+                                _observedGeneration == _manualGeneration && !_model.UnreadyRoomGeneration.HasValue)
+                                readyRoomVersion = _roomVersion;
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                        }
+                        finally
+                        {
+                            if (ReferenceEquals(_model.CancelManualConnection, cancel))
+                                _model.CancelManualConnection = null;
+                        }
+                    }));
+                overlayClosed = true;
+            }
+            finally
+            {
+                if (ReferenceEquals(_model.CancelManualConnection, cancel))
+                    _model.CancelManualConnection = null;
+                var canOpenAfterHideError = !overlayClosed && !token.IsCancellationRequested &&
+                    readyRoomVersion == _roomVersion && _ownsNavigation?.Invoke() == true;
+                if ((!overlayClosed && !canOpenAfterHideError) || token.IsCancellationRequested)
+                    _ownsNavigation = null;
+                _manualConnectionInProgress = false;
+                if ((overlayClosed || canOpenAfterHideError) && previousVersion != _roomVersion)
+                    OpenRoom().Forget();
+            }
         }
 
         /// <summary>
@@ -183,13 +286,12 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
         /// </summary>
         public void JoinSession(string roomCode)
         {
-            if (string.IsNullOrWhiteSpace(roomCode))
+            if (string.IsNullOrWhiteSpace(roomCode) || _refreshInProgress || IsLaunching())
             {
                 return;
             }
 
-            RoomCodeInput.Value = roomCode;
-            OnJoin().Forget();
+            LaunchManualConnection(new JoinRoomCommand(roomCode, Nickname.Value, OnStartingRoom), roomCode).Forget();
         }
 
         private async UniTaskVoid OnRefresh()
@@ -232,6 +334,9 @@ namespace Core.Presentation.MVVM.ViewModels.Matchmaking
 
         private async UniTaskVoid OnBack()
         {
+            if (_manualConnectionInProgress || _openingRoom)
+                return;
+
             await _mediator.Send(new NavigateBackCommand());
         }
 

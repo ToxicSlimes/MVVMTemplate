@@ -1,11 +1,12 @@
 using System;
 using Core.Abstractions.MVVM.ViewModels;
 using Core.Abstractions.MVVM.Models.Lobby;
-using Core.Abstractions.MVVM.Services;
+using Core.Abstractions.MVVM.Views;
 using Core.Domain.Enums;
 using Core.Abstractions.Services.Input;
 using Core.Application.Commands.Common;
 using Core.Application.Commands.Matchmaking;
+using Core.Application.Notifications.Player;
 using Core.Application.Requests.Views;
 using Core.Mediator.Abstractions;
 using Core.Mediator.Attributes;
@@ -29,8 +30,13 @@ namespace Core.Presentation.MVVM.ViewModels.Pause
         private readonly IMediator _mediator;
         private readonly IInputService _input;
         private readonly ILobbyModel _lobby;
-        private readonly IViewService _views;
+        private IView _view;
         private bool _opening;
+        private bool _closing;
+        private bool _leavingRoom;
+        private int _invalidating;
+        private bool? _gameplayActive;
+        private SessionPhase _phase;
         private int _revision;
 
         public ReactiveProperty<bool> IsVisible { get; }
@@ -38,18 +44,20 @@ namespace Core.Presentation.MVVM.ViewModels.Pause
         public ReactiveCommand<Unit> ResumeCommand { get; set; }
         public ReactiveCommand<Unit> LeaveCommand { get; set; }
 
-        public PauseViewModel(IMediator mediator, IInputService input, ILobbyModel lobby, IViewService views)
+        public PauseViewModel(IMediator mediator, IInputService input, ILobbyModel lobby)
         {
             _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
             _input = input ?? throw new ArgumentNullException(nameof(input));
             _lobby = lobby ?? throw new ArgumentNullException(nameof(lobby));
-            _views = views ?? throw new ArgumentNullException(nameof(views));
 
             IsVisible = new ReactiveProperty<bool>(false);
 
             SetupCommands();
             ObserveEvent(h => _lobby.PhaseChanged += h, h => _lobby.PhaseChanged -= h)
                 .Subscribe(_ => OnPhaseChanged()).AddTo(ref Disposables);
+            _mediator.CreateNotificationObservable<GameplayActivityChangedNotification>()
+                .Subscribe(value => value.ObservePauseIdle?.Invoke(() => !_opening && !_closing && _invalidating == 0))
+                .AddTo(ref Disposables);
         }
 
         private void SetupCommands()
@@ -66,7 +74,7 @@ namespace Core.Presentation.MVVM.ViewModels.Pause
         /// </summary>
         public void Toggle()
         {
-            if (IsDisposed || _lobby.Phase == SessionPhase.Ended) return;
+            if (!CanPause || _closing) return;
             if (IsVisible.Value)
             {
                 Resume().Forget();
@@ -81,16 +89,26 @@ namespace Core.Presentation.MVVM.ViewModels.Pause
             if (_opening) return;
             _opening = true;
             var revision = ++_revision;
-            IsVisible.Value = true;
-
+            _phase = _lobby.Phase;
             _input.DisablePlayerActions();
             _input.EnableUIActions();
 
             try
             {
-                var view = await _views.ShowAsync<PauseViewModel>();
-                if (IsDisposed || revision != _revision || _lobby.Phase == SessionPhase.Ended || !IsVisible.Value)
-                    await _views.HideAsync(view);
+                IsVisible.Value = true;
+                if (!IsCurrent(revision)) return;
+                var view = await _mediator.Send(new ShowPauseRequest());
+                if (IsCurrent(revision)) _view = view;
+                else await _mediator.Send(new HidePauseRequest(view));
+            }
+            catch
+            {
+                if (IsCurrent(revision))
+                {
+                    RestoreGameplayInput();
+                    IsVisible.Value = false;
+                }
+                throw;
             }
             finally
             {
@@ -100,24 +118,77 @@ namespace Core.Presentation.MVVM.ViewModels.Pause
 
         private void OnPhaseChanged()
         {
-            if (_lobby.Phase != SessionPhase.Ended) return;
+            var previous = _phase;
+            var phase = _lobby.Phase;
+            if (phase == previous) return;
+            _phase = phase;
+            if (_leavingRoom && phase == SessionPhase.None) return;
+            if (_gameplayActive == true && previous is (SessionPhase.Lobby or SessionPhase.Playing)
+                && phase is (SessionPhase.Lobby or SessionPhase.Playing)) return;
+
+            InvalidatePause(phase == SessionPhase.Ended);
+        }
+
+        internal void SetGameplayActive(bool active)
+        {
+            if (IsDisposed || _gameplayActive == active) return;
+            _gameplayActive = active;
+            if (active || !_leavingRoom) InvalidatePause();
+        }
+
+        private void InvalidatePause(bool ended = false)
+        {
             ++_revision;
+            if (ended)
+            {
+                _input.DisablePlayerActions();
+                _input.EnableUIActions();
+            }
             IsVisible.Value = false;
-            _input.DisablePlayerActions();
-            _input.EnableUIActions();
-            _views.HideViewAsync<PauseViewModel>().Forget();
+            HideInvalidatedPause().Forget();
+        }
+
+        private async UniTask HideInvalidatedPause()
+        {
+            _invalidating++;
+            try { await HideCurrent(); }
+            finally { _invalidating--; }
+        }
+
+        private bool CanPause => !IsDisposed && _lobby.Phase is not (SessionPhase.Countdown or SessionPhase.Ended)
+            && (_gameplayActive ?? (_lobby.Phase == SessionPhase.Playing));
+
+        private bool IsCurrent(int revision) => CanPause && revision == _revision;
+
+        private async UniTask HideCurrent()
+        {
+            var view = _view;
+            _view = null;
+            if (view != null) await _mediator.Send(new HidePauseRequest(view));
+            else if (_opening) await _mediator.Send(new HideViewRequest<PauseToolkitView, PauseViewModel>());
+        }
+
+        private void RestoreGameplayInput()
+        {
+            _input.DisableUIActions();
+            _input.EnablePlayerActions();
         }
 
         private async UniTaskVoid Resume()
         {
-            if (IsDisposed || _lobby.Phase == SessionPhase.Ended) return;
+            if (!CanPause || _closing || !IsVisible.Value) return;
             ++_revision;
-            IsVisible.Value = false;
-
-            _input.DisableUIActions();
-            _input.EnablePlayerActions();
-
-            await _mediator.Send(new HideViewRequest<PauseToolkitView, PauseViewModel>());
+            _closing = true;
+            try
+            {
+                RestoreGameplayInput();
+                IsVisible.Value = false;
+                await HideCurrent();
+            }
+            finally
+            {
+                _closing = false;
+            }
         }
 
         /// <summary>
@@ -134,19 +205,29 @@ namespace Core.Presentation.MVVM.ViewModels.Pause
         /// </remarks>
         private async UniTaskVoid Leave()
         {
-            if (IsDisposed || _lobby.Phase == SessionPhase.Ended) return;
+            if (!CanPause || _closing || !IsVisible.Value) return;
             var revision = ++_revision;
-            IsVisible.Value = false;
+            _closing = true;
+            try
+            {
+                IsVisible.Value = false;
+                await HideCurrent();
+                if (!IsCurrent(revision)) return;
+                _leavingRoom = true;
+                await _mediator.Send(new LeaveRoomCommand());
+                _leavingRoom = false;
+                if (IsDisposed || revision != _revision) return;
 
-            await _mediator.Send(new HideViewRequest<PauseToolkitView, PauseViewModel>());
-            if (IsDisposed || revision != _revision || _lobby.Phase == SessionPhase.Ended) return;
-            await _mediator.Send(new LeaveRoomCommand());
-            if (IsDisposed || revision != _revision || _lobby.Phase == SessionPhase.Ended) return;
+                _input.DisablePlayerActions();
+                _input.EnableUIActions();
 
-            _input.DisablePlayerActions();
-            _input.EnableUIActions();
-
-            await _mediator.Send(Navigate.ToMainMenu());
+                await _mediator.Send(Navigate.ToMainMenu());
+            }
+            finally
+            {
+                _leavingRoom = false;
+                _closing = false;
+            }
         }
     }
 }

@@ -10,7 +10,6 @@ using Core.Abstractions.MVVM.Models.Inventory;
 using Core.Abstractions.MVVM.Models.Lobby;
 using Core.Abstractions.MVVM.Models.MainMenu;
 using Core.Abstractions.MVVM.Models.Settings;
-using Core.Abstractions.MVVM.Services;
 using Core.Abstractions.Services;
 using Core.Abstractions.Services.Input;
 using Core.Mediator.Abstractions;
@@ -28,6 +27,7 @@ using Core.Presentation.MVVM.ViewModels.Matchmaking;
 using Core.Presentation.MVVM.ViewModels.Pause;
 using Core.Presentation.MVVM.ViewModels.Settings;
 using Reflex.Core;
+using ILogger = Core.Abstractions.Services.ILogger;
 
 namespace Core.DependencyInjection.Generated
 {
@@ -39,8 +39,7 @@ namespace Core.DependencyInjection.Generated
             builder.AddSingleton<IInventoryModel>(_ => new InventoryModel());
             builder.AddSingleton<ILobbyModel>(_ => new LobbyModel());
             builder.AddSingleton<IMainMenuModel>(_ => new MainMenuModel());
-            builder.AddSingleton<ISettingsModel>(container => new SettingsModel(
-                container.Resolve<IPrefsService>()));
+            builder.AddSingleton<ISettingsModel>(_ => new SettingsModel());
 
             builder.AddSingleton(container => new ConnectingOverlayViewModel(
                 container.Resolve<ILobbyModel>(),
@@ -63,11 +62,12 @@ namespace Core.DependencyInjection.Generated
             builder.AddSingleton(container => new PauseViewModel(
                 container.Resolve<IMediator>(),
                 container.Resolve<IInputService>(),
-                container.Resolve<ILobbyModel>(),
-                container.Resolve<IViewService>()));
+                container.Resolve<ILobbyModel>()));
             builder.AddSingleton(container => new SettingsViewModel(
                 container.Resolve<ISettingsModel>(),
-                container.Resolve<IMediator>()));
+                container.Resolve<IMediator>(),
+                container.Resolve<ISettingsService>(),
+                container.Resolve<ILogger>()));
 
             return builder;
         }

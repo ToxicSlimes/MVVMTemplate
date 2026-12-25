@@ -27,7 +27,7 @@ namespace Core.Network.FusionAdapter.Session
         {
             if (TryGetLocal(out var local))
             {
-                local.RpcSetReady(isReady);
+                local.SetReady(isReady);
             }
         }
 
@@ -35,7 +35,7 @@ namespace Core.Network.FusionAdapter.Session
         {
             if (TryGetLocal(out var local))
             {
-                local.RpcSetNickname(nickname);
+                local.SetNickname(nickname);
             }
         }
 
@@ -106,7 +106,7 @@ namespace Core.Network.FusionAdapter.Session
                     player.ColorIndex,
                     player.IsReady,
                     player.IsHost,
-                    player.HasInputAuthority,
+                    player.IsLocalOwner,
                     true));
             }
 
@@ -117,7 +117,7 @@ namespace Core.Network.FusionAdapter.Session
         {
             for (var i = 0; i < _players.Count; i++)
             {
-                if (!_players[i].HasInputAuthority)
+                if (!_players[i].IsLocalOwner)
                 {
                     continue;
                 }

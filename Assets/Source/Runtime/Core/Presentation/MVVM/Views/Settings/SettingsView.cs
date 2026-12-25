@@ -126,10 +126,7 @@ namespace Core.Presentation.MVVM.Views.Settings
             if (_resolutionDropdown != null)
             {
                 _resolutionDropdown.ClearOptions();
-                var resolutions = Screen.resolutions
-                    .Select(r => $"{r.width}x{r.height}")
-                    .Distinct()
-                    .ToList();
+                var resolutions = ViewModel.ResolutionChoices.ToList();
                 _resolutionDropdown.AddOptions(resolutions);
             }
 
@@ -240,7 +237,15 @@ namespace Core.Presentation.MVVM.Views.Settings
 
         private void BindVideoSettings(ref DisposableBag disposables)
         {
-            _resolutionDropdown.BindTo(ViewModel.ResolutionIndex, ref disposables);
+            if (_resolutionDropdown != null)
+            {
+                ViewModel.ResolutionIndex.Subscribe(this, static (rawIndex, self) =>
+                    self._resolutionDropdown.SetValueWithoutNotify(self.ViewModel.GetResolutionChoiceIndex(rawIndex)))
+                    .AddTo(ref disposables);
+                _resolutionDropdown.onValueChanged.AsObservable()
+                    .Subscribe(ViewModel, static (index, vm) => vm.SelectResolutionChoice(index))
+                    .AddTo(ref disposables);
+            }
 
             if (_qualityDropdown != null)
                 _qualityDropdown.BindToEnum(ViewModel.Quality, ref disposables);

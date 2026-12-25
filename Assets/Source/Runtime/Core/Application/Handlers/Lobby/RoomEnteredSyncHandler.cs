@@ -23,6 +23,22 @@ namespace Core.Application.Handlers.Lobby
 
         public UniTask Handle(NetworkConnectedNotification notification, CancellationToken ct)
         {
+            if (string.IsNullOrEmpty(notification.Session.Name))
+                return UniTask.CompletedTask;
+
+            var generation = _controller.SessionGeneration;
+            if (_lobby is ILobbyModel lobby)
+            {
+                if (lobby.RoomSessionGeneration == generation)
+                    return UniTask.CompletedTask;
+
+                lobby.SetNetworkRoom(notification.Session.Name, _controller.IsStateAuthority, generation);
+                _lobby.SetPhase(SessionPhase.Lobby, 0);
+                if (lobby.UnreadyRoomGeneration != generation)
+                    _lobby.SetStatus(InRoomStatus, false);
+                return UniTask.CompletedTask;
+            }
+
             _lobby.SetRoom(notification.Session.Name, _controller.IsStateAuthority);
             _lobby.SetPhase(SessionPhase.Lobby, 0);
             _lobby.SetStatus(InRoomStatus, false);

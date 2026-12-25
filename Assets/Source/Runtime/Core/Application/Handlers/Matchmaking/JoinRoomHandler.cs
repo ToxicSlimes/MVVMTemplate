@@ -25,6 +25,7 @@ namespace Core.Application.Handlers.Matchmaking
 
         public async UniTask<Nothing> Handle(JoinRoomCommand command, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             var code = RoomCodeGenerator.Normalize(command.RoomCode);
 
             if (!RoomCodeGenerator.IsValid(code))
@@ -33,7 +34,7 @@ namespace Core.Application.Handlers.Matchmaking
                 return Nothing.Value;
             }
 
-            await LaunchAsync(NetworkMode.Client, code, command.Nickname, $"Joining {code}...", ct);
+            await LaunchAsync(NetworkMode.Client, code, command.Nickname, $"Joining {code}...", ct, command.OnStartingRoom);
 
             return Nothing.Value;
         }

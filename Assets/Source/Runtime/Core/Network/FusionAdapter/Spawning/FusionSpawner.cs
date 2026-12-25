@@ -5,6 +5,7 @@ using Core.Network.Abstractions.Services;
 using Core.Network.Abstractions.Types;
 using Core.Network.FusionAdapter.Mapping;
 using Core.Network.FusionAdapter.Runner;
+using Core.Network.FusionAdapter.Session;
 using Cysharp.Threading.Tasks;
 using Fusion;
 using UnityEngine;
@@ -48,7 +49,7 @@ namespace Core.Network.FusionAdapter.Spawning
                 position,
                 rotation,
                 inputAuthority?.ToFusion(),
-                WrapBeforeSpawned(beforeSpawned));
+                WrapBeforeSpawned(inputAuthority?.ToFusion(), beforeSpawned));
 
             return RequireSpawned(spawned, prefab);
         }
@@ -74,13 +75,8 @@ namespace Core.Network.FusionAdapter.Spawning
                     position,
                     rotation,
                     inputAuthority?.ToFusion(),
-                    beforeSpawned == null ? null : (runner, networkObject) =>
-                    {
-                        if (callbackActive && runner == origin && _accessor.IsRunning && _accessor.Runner == origin && origin.IsRunning)
-                        {
-                            beforeSpawned(NetworkEntityAdapter.Wrap(networkObject));
-                        }
-                    });
+                    WrapBeforeSpawned(inputAuthority?.ToFusion(), beforeSpawned, runner =>
+                        callbackActive && runner == origin && _accessor.IsRunning && _accessor.Runner == origin && origin.IsRunning));
             }
             finally
             {
@@ -165,14 +161,22 @@ namespace Core.Network.FusionAdapter.Spawning
             }
         }
 
-        private static NetworkRunner.OnBeforeSpawned WrapBeforeSpawned(Action<INetworkEntity> beforeSpawned)
+        private static NetworkRunner.OnBeforeSpawned WrapBeforeSpawned(PlayerRef? owner,
+            Action<INetworkEntity> beforeSpawned, Func<NetworkRunner, bool> canBind = null)
         {
-            if (beforeSpawned == null)
+            if (beforeSpawned == null && !owner.HasValue)
             {
                 return null;
             }
 
-            return (_, spawnedObject) => beforeSpawned(NetworkEntityAdapter.Wrap(spawnedObject));
+            return (runner, spawnedObject) =>
+            {
+                if (canBind != null && !canBind(runner)) return;
+                if (runner.GameMode == GameMode.Shared && owner is { } player &&
+                    spawnedObject.TryGetComponent<NetworkPlayer>(out var record))
+                    record.SharedOwner = player;
+                beforeSpawned?.Invoke(NetworkEntityAdapter.Wrap(spawnedObject));
+            };
         }
 
         private static INetworkEntity RequireSpawned(NetworkObject spawned, NetworkPrefabKey prefab)

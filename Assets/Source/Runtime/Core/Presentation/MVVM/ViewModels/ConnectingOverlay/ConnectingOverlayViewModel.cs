@@ -1,12 +1,8 @@
 using System;
 using Core.Abstractions.MVVM.Models.Lobby;
 using Core.Abstractions.MVVM.ViewModels;
-using Core.Application.Commands.Network;
-using Core.Application.Requests.Views;
 using Core.Mediator.Abstractions;
 using Core.Mediator.Attributes;
-using Core.Presentation.MVVM.Views.ConnectingOverlay;
-using Cysharp.Threading.Tasks;
 using R3;
 
 namespace Core.Presentation.MVVM.ViewModels.ConnectingOverlay
@@ -14,19 +10,10 @@ namespace Core.Presentation.MVVM.ViewModels.ConnectingOverlay
     [GenerateViewCommands]
     public class ConnectingOverlayViewModel : DisposableObject, IVisibilityAware
     {
-        private const float SearchProgress = 0.25f;
-        private const float JoinProgress = 0.6f;
-        private const float SyncProgress = 1f;
-        private const float StageDelaySeconds = 1.2f;
-        private const string SearchStatus = "Searching for session...";
-        private const string JoinStatus = "Joining room...";
-        private const string SyncStatus = "Syncing game state...";
-
         private readonly ILobbyModel _model;
-        private readonly IMediator _mediator;
+        private bool _cancelling;
 
         public ReactiveProperty<string> StatusText { get; }
-        public ReactiveProperty<float> Progress { get; }
         public ReactiveProperty<bool> IsVisible { get; }
 
         public ReactiveCommand<Unit> CancelCommand { get; set; }
@@ -34,10 +21,9 @@ namespace Core.Presentation.MVVM.ViewModels.ConnectingOverlay
         public ConnectingOverlayViewModel(ILobbyModel model, IMediator mediator)
         {
             _model = model ?? throw new ArgumentNullException(nameof(model));
-            _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
+            if (mediator == null) throw new ArgumentNullException(nameof(mediator));
 
-            StatusText = new ReactiveProperty<string>(SearchStatus);
-            Progress = new ReactiveProperty<float>(SearchProgress);
+            StatusText = new ReactiveProperty<string>(_model.StatusText);
             IsVisible = new ReactiveProperty<bool>(false);
 
             SetupViewModelSubscriptions();
@@ -46,58 +32,41 @@ namespace Core.Presentation.MVVM.ViewModels.ConnectingOverlay
 
         private void SetupViewModelSubscriptions()
         {
-            IsVisible
-                .Subscribe(this, static (v, s) =>
+            ObserveEvent(h => _model.StatusChanged += h, h => _model.StatusChanged -= h)
+                .Subscribe(this, static (_, s) =>
                 {
-                    if (v)
-                        s.RunStages().Forget();
+                    if (!s._cancelling)
+                        s.StatusText.Value = s._model.StatusText;
+                })
+                .AddTo(ref Disposables);
+
+            IsVisible.Skip(1)
+                .Subscribe(this, static (visible, s) =>
+                {
+                    if (visible)
+                    {
+                        s._cancelling = false;
+                        s.StatusText.Value = s._model.StatusText;
+                    }
                     else
-                        s.CancelRequestCts();
+                        s._model.CancelManualConnection?.Invoke();
                 })
                 .AddTo(ref Disposables);
         }
 
         private void SetupCommands()
         {
-            CancelCommand = new ReactiveCommand<Unit>(_ => OnCancel().Forget());
+            CancelCommand = new ReactiveCommand<Unit>(_ =>
+            {
+                if (!IsVisible.Value || _cancelling || _model.CancelManualConnection is not { } cancel)
+                    return;
+
+                _cancelling = true;
+                StatusText.Value = "Cancelling connection...";
+                if (ReferenceEquals(_model.CancelManualConnection, cancel))
+                    cancel();
+            });
             CancelCommand.AddTo(ref Disposables);
-        }
-
-        private async UniTaskVoid RunStages()
-        {
-            var token = CreateNewRequestCts().Token;
-
-            SetStage(SearchProgress, SearchStatus);
-
-            if (await UniTask.Delay(TimeSpan.FromSeconds(StageDelaySeconds), cancellationToken: token).SuppressCancellationThrow())
-                return;
-
-            SetStage(JoinProgress, BuildJoinStatus());
-
-            if (await UniTask.Delay(TimeSpan.FromSeconds(StageDelaySeconds), cancellationToken: token).SuppressCancellationThrow())
-                return;
-
-            SetStage(SyncProgress, SyncStatus);
-        }
-
-        private void SetStage(float progress, string status)
-        {
-            Progress.Value = progress;
-            StatusText.Value = status;
-        }
-
-        private string BuildJoinStatus()
-        {
-            return string.IsNullOrEmpty(_model.RoomCode)
-                ? JoinStatus
-                : $"Joining room {_model.RoomCode}...";
-        }
-
-        private async UniTaskVoid OnCancel()
-        {
-            IsVisible.Value = false;
-            await _mediator.Send(new HideViewRequest<ConnectingOverlayToolkitView, ConnectingOverlayViewModel>());
-            await _mediator.Send(new ShutdownNetworkSessionCommand());
         }
     }
 }

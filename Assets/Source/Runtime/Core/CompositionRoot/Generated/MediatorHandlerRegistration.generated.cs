@@ -5,6 +5,7 @@
 
 #pragma warning disable
 
+using Core.Abstractions.MVVM.Views;
 using Core.Abstractions.Navigation;
 using Core.Abstractions.Services.Platform;
 using Core.Application.Commands.Common;
@@ -26,6 +27,7 @@ using Core.Application.Handlers.Network;
 using Core.Application.Handlers.Platform;
 using Core.Application.Handlers.Settings;
 using Core.Application.Handlers.UI;
+using Core.Application.Handlers.Views;
 using Core.Application.Notifications.Matchmaking;
 using Core.Application.Notifications.Network;
 using Core.Application.Notifications.Player;
@@ -34,6 +36,7 @@ using Core.Application.Queries.Counter;
 using Core.Application.Queries.Inventory;
 using Core.Application.Queries.Platform;
 using Core.Application.Queries.Settings;
+using Core.Application.Requests.Views;
 using Core.Domain.Models.Elements;
 using Core.Mediator.Abstractions;
 using Core.Mediator.Registration;
@@ -70,6 +73,7 @@ namespace Core.DependencyInjection.Generated
             builder.AddHandler<GetCounterQuery, CounterState, GetCounterHandler>();
             builder.AddHandler<GetInventoryQuery, List<InventoryItemData>, GetInventoryHandler>();
             builder.AddHandler<GetLocalizationStateQuery, LocalizationState, GetLocalizationStateHandler>();
+            builder.AddHandler<HidePauseRequest, Nothing, HidePauseHandler>();
             builder.AddHandler<IncrementCounterCommand, Nothing, IncrementCounterHandler>();
             builder.AddHandler<NavigateCommand<InventoryNavigation>, Nothing, InventoryNavigationHandler>();
             builder.AddHandler<JoinRoomCommand, Nothing, JoinRoomHandler>();
@@ -78,6 +82,7 @@ namespace Core.DependencyInjection.Generated
             builder.AddHandler<MoveItemCommand, Nothing, MoveItemHandler>();
             builder.AddHandler<NavigateBackCommand, Nothing, NavigateBackHandler>();
             builder.AddHandler<OpenImageFileQuery, FileDialogResult, OpenImageFileHandler>();
+            builder.AddHandler<QuitApplicationCommand, Nothing, QuitApplicationHandler>();
             builder.AddHandler<RefreshSessionListCommand, Nothing, RefreshSessionListHandler>();
             builder.AddHandler<RemoveItemCommand, Nothing, RemoveItemHandler>();
             builder.AddHandler<ResetAudioCommand, Nothing, ResetAudioHandler>();
@@ -87,6 +92,7 @@ namespace Core.DependencyInjection.Generated
             builder.AddHandler<SetAudioVolumeCommand, Nothing, SetAudioVolumeHandler>();
             builder.AddHandler<SetLanguageCommand, Nothing, SetLanguageHandler>();
             builder.AddHandler<SetReadyCommand, Nothing, SetReadyHandler>();
+            builder.AddHandler<ShowPauseRequest, IView, ShowPauseHandler>();
             builder.AddHandler<ShutdownNetworkSessionCommand, Nothing, ShutdownNetworkSessionHandler>();
             builder.AddHandler<SpawnBotCommand, Nothing, SpawnBotHandler>();
             builder.AddHandler<SpawnNetworkEntityCommand, INetworkEntity, SpawnNetworkEntityHandler>();
@@ -94,6 +100,7 @@ namespace Core.DependencyInjection.Generated
             builder.AddHandler<StartNetworkSessionCommand, NetworkStartResult, StartNetworkSessionHandler>();
 
             // Notification Handlers
+            builder.AddNotificationHandler<GameplayActivityChangedNotification, GameplayActivityChangedHandler>();
             builder.AddNotificationHandler<SessionPhaseChangedNotification, GameSceneLoadHandler>();
             builder.AddNotificationHandler<LobbyRosterChangedNotification, LobbyRosterSyncHandler>();
             builder.AddNotificationHandler<MatchCountdownTickNotification, MatchCountdownSyncHandler>();

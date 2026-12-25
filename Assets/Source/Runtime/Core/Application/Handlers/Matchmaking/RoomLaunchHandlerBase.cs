@@ -45,8 +45,10 @@ namespace Core.Application.Handlers.Matchmaking
             string sessionName,
             string nickname,
             string busyStatus,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Action<string> onStartingRoom = null)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(nickname))
             {
                 ReportRejected(EmptyNicknameStatus);
@@ -61,9 +63,12 @@ namespace Core.Application.Handlers.Matchmaking
 
             _model.SetStatus(busyStatus, true);
 
+            long? startedGeneration = null;
             try
             {
-                await _lobby.LeaveAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                await _lobby.LeaveAsync();
+                cancellationToken.ThrowIfCancellationRequested();
 
                 var request = new NetworkStartRequest(
                     mode,
@@ -73,31 +78,81 @@ namespace Core.Application.Handlers.Matchmaking
                     options.SessionVisible,
                     options.SessionOpen);
 
+                var lobby = _model as ILobbyModel;
+                if (lobby != null)
+                    lobby.UnreadyRoomGeneration = _controller.SessionGeneration + 1;
+                onStartingRoom?.Invoke(sessionName);
                 var result = await _controller.StartAsync(request, cancellationToken);
 
                 if (!result.IsOk)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     ReportRejected(result.ErrorMessage ?? result.ShutdownReason.ToString());
                     return result;
                 }
+
+                startedGeneration = _controller.SessionGeneration;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_controller.IsRunning)
+                    throw new InvalidOperationException("Room connection ended before setup completed");
 
                 if (mode == NetworkMode.Host)
                 {
                     await _spawner.SpawnAsync(NetworkPrefabKeys.GameSession, cancellationToken: cancellationToken);
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_controller.IsRunning || _controller.SessionGeneration != startedGeneration.Value)
+                    throw new InvalidOperationException("Room connection ended before setup completed");
+
+                if (lobby != null && lobby.UnreadyRoomGeneration == startedGeneration)
+                {
+                    lobby.UnreadyRoomGeneration = null;
+                    if (lobby.RoomSessionGeneration == startedGeneration)
+                        _model.SetStatus("In room", false);
+                }
                 return result;
             }
             catch (Exception error)
             {
-                try
+                if (startedGeneration.HasValue && _controller.SessionGeneration != startedGeneration.Value)
+                    throw;
+
+                var cancelled = error is OperationCanceledException && cancellationToken.IsCancellationRequested;
+                Exception cleanupFailure = null;
+                if (startedGeneration.HasValue)
                 {
-                    ReportRejected(error.Message);
+                    try
+                    {
+                        await _controller.ShutdownAsync();
+                    }
+                    catch (Exception shutdownError)
+                    {
+                        cleanupFailure = shutdownError;
+                        error.Data["RoomLaunchCleanupException"] = shutdownError;
+                    }
                 }
-                catch (Exception resetError)
+
+                if (!startedGeneration.HasValue || _controller.SessionGeneration == startedGeneration.Value)
                 {
-                    error.Data["RoomLaunchStatusResetException"] = resetError;
+                    try
+                    {
+                        ReportRejected(cleanupFailure != null
+                            ? $"{error.Message} Cleanup failed: {cleanupFailure.Message}"
+                            : cancelled ? "Connection cancelled" : error.Message);
+                    }
+                    catch (Exception resetError)
+                    {
+                        error.Data["RoomLaunchStatusResetException"] = resetError;
+                        if (cancelled)
+                            throw cleanupFailure == null
+                                ? new AggregateException(error, resetError)
+                                : new AggregateException(error, cleanupFailure, resetError);
+                    }
                 }
+
+                if (cleanupFailure != null && cancelled)
+                    throw new AggregateException(error, cleanupFailure);
 
                 throw;
             }

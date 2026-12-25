@@ -1,3 +1,4 @@
+using System;
 using Core.Mediator.Abstractions;
 
 namespace Core.Application.Commands.Matchmaking
@@ -9,10 +10,17 @@ namespace Core.Application.Commands.Matchmaking
     public readonly struct CreateRoomCommand : IRequest<Nothing>
     {
         public readonly string Nickname;
+        public readonly Action<string> OnStartingRoom;
 
         public CreateRoomCommand(string nickname)
+            : this(nickname, null)
+        {
+        }
+
+        public CreateRoomCommand(string nickname, Action<string> onStartingRoom)
         {
             Nickname = nickname;
+            OnStartingRoom = onStartingRoom;
         }
     }
 }

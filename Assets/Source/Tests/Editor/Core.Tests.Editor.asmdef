@@ -3,8 +3,10 @@
     "rootNamespace": "Core.Tests",
     "references": [
         "Core.Presentation.MVVM",
+        "Core.Presentation.UI.Toolkit",
         "Core.Abstractions",
         "Core.Application",
+        "Core.Domain",
         "Core.Infrastructure",
         "Core.Network.Abstractions",
         "Core.Network.FusionAdapter",

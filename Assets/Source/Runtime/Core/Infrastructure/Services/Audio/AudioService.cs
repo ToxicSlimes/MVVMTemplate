@@ -176,6 +176,23 @@ namespace Core.Infrastructure.Services.Audio
             SaveSettings();
         }
 
+        internal void StageSettingsDraft(ISettingsWriter batch, AudioSettingsData draft) => batch.Stage(PrefsKey, draft);
+
+        internal void PreviewSettingsDraft(AudioSettingsData draft)
+        {
+            ApplyVolume(MasterParam, draft.MasterVolume, draft.IsMasterMuted);
+            ApplyVolume(MusicParam, draft.MusicVolume, draft.IsMusicMuted);
+            ApplyVolume(SfxParam, draft.SfxVolume, draft.IsSfxMuted);
+        }
+
+        internal void DiscardSettingsPreview() => ApplyAllVolumes();
+
+        internal void CommitSettingsDraft(AudioSettingsData draft)
+        {
+            _settings = draft;
+            ApplyAllVolumes();
+        }
+
         private async UniTaskVoid PlayInternal(SoundType soundType, bool randomPitch, Vector3 position, Transform followTarget, bool isMusic, CancellationToken ct)
         {
             if (soundType == SoundType.Unknown)
@@ -439,21 +456,21 @@ namespace Core.Infrastructure.Services.Audio
 
         private void ApplyMasterVolume()
         {
-            var db = _settings.IsMasterMuted ? MutedDb : SliderToDb(_settings.MasterVolume);
-            _audioMixer?.SetFloat(MasterParam, db);
+            ApplyVolume(MasterParam, _settings.MasterVolume, _settings.IsMasterMuted);
         }
 
         private void ApplyMusicVolume()
         {
-            var db = _settings.IsMusicMuted ? MutedDb : SliderToDb(_settings.MusicVolume);
-            _audioMixer?.SetFloat(MusicParam, db);
+            ApplyVolume(MusicParam, _settings.MusicVolume, _settings.IsMusicMuted);
         }
 
         private void ApplySfxVolume()
         {
-            var db = _settings.IsSfxMuted ? MutedDb : SliderToDb(_settings.SfxVolume);
-            _audioMixer?.SetFloat(SfxParam, db);
+            ApplyVolume(SfxParam, _settings.SfxVolume, _settings.IsSfxMuted);
         }
+
+        private void ApplyVolume(string parameter, float value, bool muted) =>
+            _audioMixer?.SetFloat(parameter, muted ? MutedDb : SliderToDb(value));
 
         private static float SliderToDb(float sliderValue)
         {

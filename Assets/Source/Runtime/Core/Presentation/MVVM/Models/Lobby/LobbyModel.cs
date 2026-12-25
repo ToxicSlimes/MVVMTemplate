@@ -32,6 +32,8 @@ namespace Core.Presentation.MVVM.Models.Lobby
         /// </summary>
         public string Nickname { get; private set; } = NicknamePrefix + NicknameSuffix.Next(1000, 10000);
         public string RoomCode { get; private set; } = string.Empty;
+        public long? RoomSessionGeneration { get; private set; }
+        public long? UnreadyRoomGeneration { get; set; }
         public SessionPhase Phase { get; private set; } = SessionPhase.None;
         public int CountdownSeconds { get; private set; }
         public IReadOnlyList<LobbyPlayerInfo> Roster => _roster;
@@ -40,6 +42,7 @@ namespace Core.Presentation.MVVM.Models.Lobby
         public bool IsLocalReady { get; private set; }
         public string StatusText { get; private set; } = IdleStatus;
         public bool IsBusy { get; private set; }
+        public Action CancelManualConnection { get; set; }
         public bool IsValid => true;
 
         public bool CanStart
@@ -124,20 +127,28 @@ namespace Core.Presentation.MVVM.Models.Lobby
         }
 
         public void SetRoom(string roomCode, bool isHost)
+            => SetRoom(roomCode, isHost, null);
+
+        public void SetNetworkRoom(string roomCode, bool isHost, long sessionGeneration)
+            => SetRoom(roomCode, isHost, sessionGeneration);
+
+        private void SetRoom(string roomCode, bool isHost, long? sessionGeneration)
         {
-            if (RoomCode == roomCode && IsHost == isHost)
+            if (RoomCode == roomCode && IsHost == isHost && RoomSessionGeneration == sessionGeneration)
             {
                 return;
             }
 
             RoomCode = roomCode ?? string.Empty;
             IsHost = isHost;
+            RoomSessionGeneration = sessionGeneration;
             RosterChanged?.Invoke();
         }
 
         public void ClearRoom()
         {
             RoomCode = string.Empty;
+            RoomSessionGeneration = null;
             IsHost = false;
             IsLocalReady = false;
             _roster.Clear();

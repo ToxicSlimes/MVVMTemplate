@@ -89,23 +89,42 @@ namespace Core.Presentation.MVVM.Services
         {
             var viewModelType = typeof(TViewModel);
             var effectiveParams = showParams ?? new ViewShowParams();
-            
-            if (effectiveParams.DisplayMode == ViewDisplayMode.Single && _currentView != null && !_currentView.IsPersistent)
-            {
-                await HideViewInternal(_currentView, true);
-            }
+            var guard = effectiveParams.CanShow;
+            var origin = _currentView;
+            var hideOrigin = effectiveParams.DisplayMode == ViewDisplayMode.Single && origin != null && !origin.IsPersistent;
+            if (guard == null && hideOrigin) await HideViewInternal(origin, true);
 
-            IView view;
-            if (_viewCache.TryGetValue(viewModelType, out var cachedView))
+            var created = !_viewCache.TryGetValue(viewModelType, out var view);
+            if (created) view = await _viewFactory.CreateAsync(viewModelType, effectiveParams);
+            if (guard != null)
             {
-                view = cachedView;
+                var hidden = false;
+                var accepted = false;
+                try
+                {
+                    if (!guard()) return null;
+                    if (hideOrigin)
+                    {
+                        await HideViewInternal(origin, true);
+                        hidden = true;
+                        if (!guard()) return null;
+                    }
+                    accepted = true;
+                }
+                finally
+                {
+                    if (!accepted)
+                    {
+                        if (created) _viewFactory.Destroy(view);
+                        if (hidden && ReferenceEquals(origin, _currentView) && _viewHistory.Count > 0 && ReferenceEquals(origin, _viewHistory.Peek()))
+                        {
+                            _viewHistory.Pop();
+                            await ShowViewInternal(origin);
+                        }
+                    }
+                }
             }
-            else
-            {
-                view = await _viewFactory.CreateAsync(viewModelType, effectiveParams);
-                _viewCache[viewModelType] = view;
-            }
-            
+            if (created) _viewCache[viewModelType] = view;
             AssignSortingOrder(view);
 
             lock (_sync)
@@ -337,20 +356,19 @@ namespace Core.Presentation.MVVM.Services
                 }
             }
 
-            if (viewParams != null)
+            try
             {
-                await HideViewInternalWithParams(view, false, viewParams);
+                try
+                {
+                    if (viewParams != null) await HideViewInternalWithParams(view, false, viewParams);
+                    else await HideViewInternal(view, false);
+                }
+                finally { ReleaseSortingOrder(view); }
+                ViewHidden?.Invoke(view);
             }
-            else
+            finally
             {
-                await HideViewInternal(view, false);
-            }
-
-            ReleaseSortingOrder(view);
-            ViewHidden?.Invoke(view);
-            if (!view.IsPersistent)
-            {
-                _viewFactory.Destroy(view);
+                if (!view.IsPersistent) _viewFactory.Destroy(view);
             }
         }
 

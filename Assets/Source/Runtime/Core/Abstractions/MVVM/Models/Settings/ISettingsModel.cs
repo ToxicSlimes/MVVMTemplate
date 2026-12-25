@@ -18,10 +18,7 @@ namespace Core.Abstractions.MVVM.Models.Settings
         IControlsSettings Controls { get; }
         IGameSettings Game { get; }
 
-        void Apply();
         void ResetToDefaults();
-        void LoadFromPlayerPrefs();
-        void SaveToPlayerPrefs();
     }
 
     public interface IAudioSettings

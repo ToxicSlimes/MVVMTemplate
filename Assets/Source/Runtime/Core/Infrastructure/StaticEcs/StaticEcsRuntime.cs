@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using FFS.Libraries.StaticEcs;
 
 namespace Core.Infrastructure.StaticEcs
@@ -35,11 +36,17 @@ namespace Core.Infrastructure.StaticEcs
         private enum State { Created, Initializing, Initialized, Disposed }
         private State _state;
         private readonly bool _tick;
+        private readonly bool _requireFeatureGroups;
+        private readonly List<StaticEcsFeature> _registeredGroups;
 
         /// <summary>Creates the world and its pipeline; throws if the world already exists.</summary>
         /// <param name="config">StaticEcs world configuration.</param>
-        public StaticEcsRuntime(WorldConfig config = default)
+        public StaticEcsRuntime(WorldConfig config = default) : this(config, false, null) { }
+
+        internal StaticEcsRuntime(WorldConfig config, bool requireFeatureGroups, List<StaticEcsFeature> registeredGroups)
         {
+            _requireFeatureGroups = requireFeatureGroups;
+            _registeredGroups = registeredGroups;
             if (WorldOwnership<TWorld>.Reserved || World<TWorld>.Status != WorldStatus.NotCreated)
                 throw new InvalidOperationException("This StaticEcs world is owned or its cleanup failed.");
             if (SystemsOwnership<TSystems>.Reserved)
@@ -90,6 +97,9 @@ namespace Core.Infrastructure.StaticEcs
         {
             Require(State.Created);
             if (ReferenceEquals(system, null)) throw new ArgumentNullException(nameof(system));
+            var group = system as StaticEcsFeature;
+            if (_requireFeatureGroups && group == null)
+                throw new NotSupportedException($"Deferred NetworkWorld accepts only {nameof(StaticEcsFeature)} groups; register {system.GetType().Name} inside a group with AddSystem.");
             var map = system.GetType().GetInterfaceMap(typeof(ISystem));
             for (var i = 0; i < map.InterfaceMethods.Length; i++)
             {
@@ -100,6 +110,7 @@ namespace Core.Infrastructure.StaticEcs
                     throw new NotSupportedException($"StaticEcs cannot detect explicit ISystem.{name}; implement it publicly.");
             }
             World<TWorld>.Systems<TSystems>.Add(system, order);
+            if (group != null) _registeredGroups?.Add(group);
         }
 
         /// <summary>Initializes the world, then initializes its registered systems.</summary>

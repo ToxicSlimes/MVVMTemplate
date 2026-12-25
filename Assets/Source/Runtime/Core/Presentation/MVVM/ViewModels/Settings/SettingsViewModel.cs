@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using Core.Abstractions.Services;
 using Core.Abstractions.MVVM.Models.Settings;
 using Core.Abstractions.MVVM.ViewModels;
 using Core.Application.Commands.Common;
@@ -17,7 +20,11 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
     {
         private readonly ISettingsModel _model;
         private readonly IMediator _mediator;
-        private bool _isInitialized;
+        private readonly ISettingsService _settingsService;
+        private readonly ILogger _logger;
+        private readonly string[] _rawResolutionLabels;
+        private readonly string[] _resolutionChoices;
+        private bool _syncingAudio;
 
         public ReactiveProperty<bool> IsVisible { get; }
         public ReactiveProperty<SettingsTab> CurrentTab { get; }
@@ -31,6 +38,7 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
         public ReactiveProperty<bool> IsMuteSfx { get; }
 
         public ReactiveProperty<int> ResolutionIndex { get; }
+        public IReadOnlyList<string> ResolutionChoices => _resolutionChoices;
         public ReactiveProperty<QualityPreset> Quality { get; }
         public ReactiveProperty<bool> IsFullscreen { get; }
         public ReactiveProperty<bool> IsVSync { get; }
@@ -61,12 +69,16 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
         public ReactiveCommand<Unit> NextTabCommand { get; set; }
         public ReactiveCommand<Unit> PreviousTabCommand { get; set; }
 
-        public SettingsViewModel(ISettingsModel model, IMediator mediator)
+        public SettingsViewModel(ISettingsModel model, IMediator mediator, ISettingsService settingsService, ILogger logger)
         {
             _model = model ?? throw new ArgumentNullException(nameof(model));
             _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
 
-            _model.LoadFromPlayerPrefs();
+            _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _rawResolutionLabels = _settingsService.RawResolutionLabels.ToArray();
+            _resolutionChoices = _rawResolutionLabels.Distinct().ToArray();
+            _settingsService.Load(_model);
 
             IsVisible = new ReactiveProperty<bool>(_model.IsVisible);
             CurrentTab = new ReactiveProperty<SettingsTab>(_model.CurrentTab);
@@ -104,7 +116,6 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
             SetupModelSubscriptions();
             SetupViewModelSubscriptions();
             SetupCommands();
-            LoadAudioStateAsync().Forget();
             LoadLocalizationStateAsync().Forget();
         }
 
@@ -117,27 +128,6 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
             }
             catch (Exception)
             {
-            }
-        }
-
-        private async UniTaskVoid LoadAudioStateAsync()
-        {
-            try
-            {
-                var state = await _mediator.Send(new GetAudioStateQuery());
-
-                _model.Audio.MasterVolume = state.MasterVolume;
-                _model.Audio.MusicVolume = state.MusicVolume;
-                _model.Audio.SfxVolume = state.SfxVolume;
-                _model.Audio.IsMuteAll = state.IsMasterMuted;
-                _model.Audio.IsMuteMusic = state.IsMusicMuted;
-                _model.Audio.IsMuteSfx = state.IsSfxMuted;
-
-                _isInitialized = true;
-            }
-            catch (Exception)
-            {
-                _isInitialized = true;
             }
         }
 
@@ -159,49 +149,31 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
 
             MasterVolume.Skip(1).Subscribe(this, static (v, s) =>
             {
-                s._model.Audio.MasterVolume = v;
-                if (s._isInitialized)
-                    s._mediator.Send(new SetAudioVolumeCommand(AudioChannel.Master, v)).Forget();
+                if (!s._syncingAudio) s._model.Audio.MasterVolume = v;
             }).AddTo(ref Disposables);
-
             MusicVolume.Skip(1).Subscribe(this, static (v, s) =>
             {
-                s._model.Audio.MusicVolume = v;
-                if (s._isInitialized)
-                    s._mediator.Send(new SetAudioVolumeCommand(AudioChannel.Music, v)).Forget();
+                if (!s._syncingAudio) s._model.Audio.MusicVolume = v;
             }).AddTo(ref Disposables);
-
             SfxVolume.Skip(1).Subscribe(this, static (v, s) =>
             {
-                s._model.Audio.SfxVolume = v;
-                if (s._isInitialized)
-                    s._mediator.Send(new SetAudioVolumeCommand(AudioChannel.Sfx, v)).Forget();
+                if (!s._syncingAudio) s._model.Audio.SfxVolume = v;
             }).AddTo(ref Disposables);
-
             VoiceVolume.Skip(1).Subscribe(this, static (v, s) =>
             {
-                s._model.Audio.VoiceVolume = v;
+                if (!s._syncingAudio) s._model.Audio.VoiceVolume = v;
             }).AddTo(ref Disposables);
-
             IsMuteAll.Skip(1).Subscribe(this, static (v, s) =>
             {
-                s._model.Audio.IsMuteAll = v;
-                if (s._isInitialized)
-                    s._mediator.Send(new SetAudioMuteCommand(AudioChannel.Master, v)).Forget();
+                if (!s._syncingAudio) s._model.Audio.IsMuteAll = v;
             }).AddTo(ref Disposables);
-
             IsMuteMusic.Skip(1).Subscribe(this, static (v, s) =>
             {
-                s._model.Audio.IsMuteMusic = v;
-                if (s._isInitialized)
-                    s._mediator.Send(new SetAudioMuteCommand(AudioChannel.Music, v)).Forget();
+                if (!s._syncingAudio) s._model.Audio.IsMuteMusic = v;
             }).AddTo(ref Disposables);
-
             IsMuteSfx.Skip(1).Subscribe(this, static (v, s) =>
             {
-                s._model.Audio.IsMuteSfx = v;
-                if (s._isInitialized)
-                    s._mediator.Send(new SetAudioMuteCommand(AudioChannel.Sfx, v)).Forget();
+                if (!s._syncingAudio) s._model.Audio.IsMuteSfx = v;
             }).AddTo(ref Disposables);
 
             ResolutionIndex.Subscribe(this, static (v, s) => s._model.Video.ResolutionIndex = v).AddTo(ref Disposables);
@@ -232,7 +204,7 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
             ToggleCommand = new ReactiveCommand<Unit>(_ => Toggle());
             ToggleCommand.AddTo(ref Disposables);
 
-            CloseCommand = new ReactiveCommand<Unit>(_ => Close().Forget());
+            CloseCommand = new ReactiveCommand<Unit>(_ => Cancel().Forget());
             CloseCommand.AddTo(ref Disposables);
 
             ApplyCommand = new ReactiveCommand<Unit>(_ => Apply());
@@ -254,18 +226,31 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
             PreviousTabCommand.AddTo(ref Disposables);
         }
 
-        private void OnModelIsVisibleChanged(bool value) => IsVisible.Value = value;
+        private void OnModelIsVisibleChanged(bool value)
+        {
+            if (!value)
+                _settingsService.DiscardDrafts(_model);
+            IsVisible.Value = value;
+        }
         private void OnModelCurrentTabChanged(SettingsTab value) => CurrentTab.Value = value;
 
         private void OnAudioSettingsChanged()
         {
-            MasterVolume.Value = _model.Audio.MasterVolume;
-            MusicVolume.Value = _model.Audio.MusicVolume;
-            SfxVolume.Value = _model.Audio.SfxVolume;
-            VoiceVolume.Value = _model.Audio.VoiceVolume;
-            IsMuteAll.Value = _model.Audio.IsMuteAll;
-            IsMuteMusic.Value = _model.Audio.IsMuteMusic;
-            IsMuteSfx.Value = _model.Audio.IsMuteSfx;
+            _syncingAudio = true;
+            try
+            {
+                MasterVolume.Value = _model.Audio.MasterVolume;
+                MusicVolume.Value = _model.Audio.MusicVolume;
+                SfxVolume.Value = _model.Audio.SfxVolume;
+                VoiceVolume.Value = _model.Audio.VoiceVolume;
+                IsMuteAll.Value = _model.Audio.IsMuteAll;
+                IsMuteMusic.Value = _model.Audio.IsMuteMusic;
+                IsMuteSfx.Value = _model.Audio.IsMuteSfx;
+            }
+            finally
+            {
+                _syncingAudio = false;
+            }
         }
 
         private void OnVideoSettingsChanged()
@@ -314,28 +299,42 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
         {
             try
             {
-                _model.Apply();
+                _settingsService.Apply(_model);
                 _mediator.Send(new SetLanguageCommand(Language.Value)).Forget();
             }
-            finally
+            catch (Exception exception)
             {
-                Close().Forget();
+                _logger.Error(exception, "Failed to apply settings");
+                return;
             }
+
+            Close().Forget();
         }
 
         private void ResetToDefaults()
         {
             _model.ResetToDefaults();
-            _mediator.Send(new ResetAudioCommand()).Forget();
-            LoadAudioStateAsync().Forget();
+            ResolutionIndex.Value = Math.Max(0, _rawResolutionLabels.Length - 1);
+            _settingsService.ResetDrafts();
         }
 
         private async UniTaskVoid Cancel()
         {
-            _model.LoadFromPlayerPrefs();
-            LoadAudioStateAsync().Forget();
+            if (!_model.IsVisible)
+                _settingsService.DiscardDrafts(_model);
             _model.IsVisible = false;
             await _mediator.Send(new NavigateBackCommand());
+        }
+
+        public int GetResolutionChoiceIndex(int rawIndex) => (uint)rawIndex < (uint)_rawResolutionLabels.Length
+            ? Array.IndexOf(_resolutionChoices, _rawResolutionLabels[rawIndex])
+            : -1;
+
+        public void SelectResolutionChoice(int choiceIndex)
+        {
+            if ((uint)choiceIndex < (uint)_resolutionChoices.Length &&
+                choiceIndex != GetResolutionChoiceIndex(ResolutionIndex.Value))
+                ResolutionIndex.Value = Array.IndexOf(_rawResolutionLabels, _resolutionChoices[choiceIndex]);
         }
 
         private void SelectTab(SettingsTab tab) => _model.CurrentTab = tab;
@@ -357,6 +356,7 @@ namespace Core.Presentation.MVVM.ViewModels.Settings
             _model.Display.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             _model.Controls.ControlsSettingsChanged -= OnControlsSettingsChanged;
             _model.Game.GameSettingsChanged -= OnGameSettingsChanged;
+            _settingsService.DiscardDrafts(_model);
             _model.Dispose();
             base.Dispose();
         }

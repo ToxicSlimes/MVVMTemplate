@@ -1,6 +1,6 @@
 {
   "name": "Core.Tests.Network.ReflexProvider.Editor",
-  "references": ["Core.Network.FusionAdapter", "Fusion.Unity", "Reflex"],
+  "references": ["Core.Network.Abstractions", "Core.Network.FusionAdapter", "Fusion.Unity", "Reflex"],
   "includePlatforms": ["Editor"],
   "overrideReferences": true,
   "precompiledReferences": ["Fusion.Runtime.dll"],

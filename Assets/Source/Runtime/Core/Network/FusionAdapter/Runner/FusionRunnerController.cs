@@ -30,6 +30,7 @@ namespace Core.Network.FusionAdapter.Runner
 
         private GameObject _runnerObject;
         private NetworkRunner _runner;
+        private UniTaskCompletionSource _shutdownCompletion;
         private NetworkSceneManagerDefault _sceneManager;
         private ReflexNetworkObjectProvider _objectProvider;
         private Func<byte[], bool> _acceptConnection;
@@ -37,6 +38,7 @@ namespace Core.Network.FusionAdapter.Runner
         private bool _disposed;
         private bool _isStarting;
         private bool _generationValid;
+        private bool _shutdownFailed;
         public long SessionGeneration { get; private set; }
 
         public FusionRunnerController(Container container, IMediator mediator, ILogger logger)
@@ -48,7 +50,7 @@ namespace Core.Network.FusionAdapter.Runner
 
         public NetworkRunner Runner => _runner;
 
-        public bool IsRunning => _runner != null && _runner.IsRunning;
+        public bool IsRunning => _generationValid && _runner != null && _runner.IsRunning;
 
         public NetworkMode Mode => IsRunning ? _runner.GameMode.ToCore() : NetworkMode.None;
 
@@ -89,23 +91,40 @@ namespace Core.Network.FusionAdapter.Runner
         public async UniTask<NetworkStartResult> StartAsync(NetworkStartRequest request, CancellationToken cancellationToken = default)
         {
             ThrowIfCannotStart();
+            cancellationToken.ThrowIfCancellationRequested();
 
             _isStarting = true;
 
             try
             {
+                if (_shutdownFailed)
+                {
+                    await ShutdownAsync();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ThrowIfDisposed();
+                }
                 NetworkStartResult result;
+                NetworkRunner origin;
                 try
                 {
                     CreateRunnerObject();
+                    origin = _runner;
                     var args = BuildStartGameArgs(request, cancellationToken);
                     _acceptConnection = request.AcceptConnection;
                     _playerConnected = request.PlayerConnected;
-                    result = (await _runner.StartGame(args)).ToCore();
+                    result = (await origin.StartGame(args)).ToCore();
                 }
-                catch
+                catch (Exception error)
                 {
-                    DestroyRunnerObject();
+                    if (IsRunning)
+                    {
+                        try { await ShutdownAsync(); }
+                        catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                    }
+                    else
+                    {
+                        DestroyRunnerObject();
+                    }
                     throw;
                 }
 
@@ -116,11 +135,26 @@ namespace Core.Network.FusionAdapter.Runner
                     return result;
                 }
 
-                _logger.Info("[Network] Сессия запущена: режим {0}, сессия '{1}'", Mode, Session.Name);
-                RebuildActivePlayers();
-                await _mediator.Publish(new NetworkConnectedNotification(Session), cancellationToken);
-
-                return result;
+                try
+                {
+                    _logger.Info("[Network] Сессия запущена: режим {0}, сессия '{1}'", Mode, Session.Name);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    RebuildActivePlayers();
+                    await _mediator.Publish(new NetworkConnectedNotification(Session), cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(origin, _runner) || !IsRunning)
+                        throw new InvalidOperationException("Room connection ended during startup");
+                    return result;
+                }
+                catch (Exception error)
+                {
+                    if (ReferenceEquals(origin, _runner) && IsRunning)
+                    {
+                        try { await ShutdownAsync(); }
+                        catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                    }
+                    throw;
+                }
             }
             finally
             {
@@ -130,28 +164,74 @@ namespace Core.Network.FusionAdapter.Runner
 
         public void Shutdown()
         {
-            if (!IsRunning)
-            {
-                return;
-            }
-
-            InvalidateGeneration();
-            _runner.Shutdown();
-            ReleaseRunnerReferences();
-            _activePlayers.Clear();
+            if (!IsRunning) return;
+            var shutdown = BeginShutdown(releaseImmediately: true);
+            if (shutdown.Status.IsCompleted()) shutdown.GetAwaiter().GetResult();
+            else shutdown.Forget();
         }
 
-        public async UniTask ShutdownAsync(CancellationToken cancellationToken = default)
+        public UniTask ShutdownAsync(CancellationToken cancellationToken = default)
         {
+            if (_shutdownCompletion != null)
+                return _shutdownCompletion.Task.AttachExternalCancellation(cancellationToken);
             if (!IsRunning)
             {
-                return;
+                if (!_shutdownFailed) return UniTask.CompletedTask;
+                if (_runner == null || !_runner.IsRunning)
+                {
+                    DestroyRunnerObject();
+                    _activePlayers.Clear();
+                    return UniTask.CompletedTask;
+                }
+            }
+            return BeginShutdown(releaseImmediately: false).AttachExternalCancellation(cancellationToken);
+        }
+
+        private UniTask BeginShutdown(bool releaseImmediately)
+        {
+            var completion = new UniTaskCompletionSource();
+            _shutdownCompletion = completion;
+            CompleteShutdownAsync(_runner, completion, releaseImmediately).Forget();
+            return completion.Task;
+        }
+
+        private async UniTask CompleteShutdownAsync(NetworkRunner runner, UniTaskCompletionSource completion, bool releaseImmediately)
+        {
+            Exception failure = null;
+            try
+            {
+                if (!releaseImmediately && IsRunning && runner.GameMode == GameMode.Shared && runner.IsSharedModeMasterClient)
+                    await _mediator.Publish(new NetworkBeforeShutdownNotification());
+                if (!ReferenceEquals(runner, _runner))
+                    throw new InvalidOperationException("Runner changed during shutdown.");
+                InvalidateGeneration();
+                var shutdown = runner.Shutdown();
+                if (releaseImmediately && ReferenceEquals(runner, _runner))
+                {
+                    ReleaseRunnerReferences();
+                    _activePlayers.Clear();
+                }
+
+                await shutdown.AsUniTask();
+                if (ReferenceEquals(runner, _runner))
+                {
+                    DestroyRunnerObject();
+                    _activePlayers.Clear();
+                }
+            }
+            catch (Exception error)
+            {
+                if (!_generationValid && ReferenceEquals(runner, _runner))
+                    _shutdownFailed = true;
+                failure = error;
+            }
+            finally
+            {
+                _shutdownCompletion = null;
             }
 
-            InvalidateGeneration();
-            await _runner.Shutdown().AsUniTask().AttachExternalCancellation(cancellationToken);
-            DestroyRunnerObject();
-            _activePlayers.Clear();
+            if (failure != null) completion.TrySetException(failure);
+            else completion.TrySetResult();
         }
 
         public void LoadNetworkScene(string scenePath)
@@ -194,7 +274,7 @@ namespace Core.Network.FusionAdapter.Runner
             request.Refuse();
             try
             {
-                if (acceptConnection(token)) request.Accept();
+                if (acceptConnection(token) && ReferenceEquals(runner, _runner) && _generationValid) request.Accept();
             }
             catch (Exception)
             {
@@ -214,36 +294,44 @@ namespace Core.Network.FusionAdapter.Runner
                 }
                 catch (Exception)
                 {
-                    if (player != runner.LocalPlayer) runner.Disconnect(player);
+                    if (runner != null && ReferenceEquals(runner, _runner) && _generationValid && player != runner.LocalPlayer)
+                        runner.Disconnect(player);
                     _logger.Warn("[Network] Обработка подключения игрока завершилась ошибкой.");
                     return;
                 }
             }
 
+            if (!ReferenceEquals(runner, _runner) || !_generationValid) return;
             RebuildActivePlayers();
             _mediator.Publish(new NetworkPlayerJoinedNotification(id, player == runner.LocalPlayer, SessionGeneration)).Forget();
         }
 
         protected override void OnPlayerLeft(NetworkRunner runner, PlayerRef player)
         {
+            if (runner == null || !ReferenceEquals(runner, _runner)) return;
             RebuildActivePlayers();
             _mediator.Publish(new NetworkPlayerLeftNotification(player.ToCore())).Forget();
         }
 
         protected override void OnConnectedToServer(NetworkRunner runner)
         {
+            if (runner == null || !ReferenceEquals(runner, _runner) || !_generationValid) return;
             _mediator.Publish(new NetworkConnectedNotification(runner.SessionInfo.ToCore())).Forget();
         }
 
         protected override void OnDisconnectedFromServer(NetworkRunner runner, NetDisconnectReason reason)
         {
+            if (runner == null || !ReferenceEquals(runner, _runner)) return;
             _logger.Warn("[Network] Отключение от сервера: {0}", reason);
+            if (!ReferenceEquals(runner, _runner)) return;
             _mediator.Publish(new NetworkDisconnectedNotification(reason.ToCore())).Forget();
         }
 
         protected override void OnConnectFailed(NetworkRunner runner, NetAddress remoteAddress, NetConnectFailedReason reason)
         {
+            if (runner == null || !ReferenceEquals(runner, _runner)) return;
             _logger.Error("[Network] Подключение не удалось: {0} ({1})", reason, remoteAddress);
+            if (!ReferenceEquals(runner, _runner)) return;
             _mediator.Publish(new NetworkConnectFailedNotification(reason.ToCore(), remoteAddress.ToString())).Forget();
         }
 
@@ -251,20 +339,25 @@ namespace Core.Network.FusionAdapter.Runner
         {
             if (runner == null || !ReferenceEquals(runner, _runner)) return;
             InvalidateGeneration();
-            _logger.Info("[Network] Сессия остановлена: {0}", shutdownReason);
             _activePlayers.Clear();
+            _logger.Info("[Network] Сессия остановлена: {0}", shutdownReason);
+            if (!ReferenceEquals(runner, _runner)) return;
             _mediator.Publish(new NetworkShutdownNotification(shutdownReason.ToCore())).Forget();
         }
 
         protected override void OnSceneLoadDone(NetworkRunner runner)
         {
+            if (runner == null || !ReferenceEquals(runner, _runner) || !_generationValid) return;
             _objectProvider.InjectSceneObjects();
+            if (!ReferenceEquals(runner, _runner) || !_generationValid) return;
             _mediator.Publish(new NetworkSceneLoadDoneNotification()).Forget();
         }
 
         protected override void OnHostMigration(NetworkRunner runner, HostMigrationToken hostMigrationToken)
         {
+            if (runner == null || !ReferenceEquals(runner, _runner)) return;
             _logger.Warn("[Network] Миграция хоста");
+            if (!ReferenceEquals(runner, _runner)) return;
             _mediator.Publish(new NetworkHostMigrationNotification()).Forget();
         }
 
@@ -329,7 +422,9 @@ namespace Core.Network.FusionAdapter.Runner
 
             _container.Resolve<INetworkInputSource>();
 
-            _runnerObject.AddComponent<NetworkTickRelay>().Bind(_container.Resolve<NetworkTickSource>());
+            var generation = SessionGeneration;
+            _runnerObject.AddComponent<NetworkTickRelay>().Bind(_container.Resolve<NetworkTickSource>(),
+                () => _generationValid && SessionGeneration == generation);
 
             _runner.AddCallbacks(this);
             for (var i = 0; i < _pendingCallbacks.Count; i++)
@@ -351,6 +446,7 @@ namespace Core.Network.FusionAdapter.Runner
         private void ReleaseRunnerReferences()
         {
             InvalidateGeneration();
+            _shutdownFailed = false;
             _runnerObject = null;
             _runner = null;
             _sceneManager = null;
@@ -363,7 +459,6 @@ namespace Core.Network.FusionAdapter.Runner
             _generationValid = false;
             _acceptConnection = null;
             _playerConnected = null;
-            SessionGeneration++;
         }
 
         private void ValidateSceneLoad(string scenePath)
@@ -425,16 +520,19 @@ namespace Core.Network.FusionAdapter.Runner
         {
             ThrowIfDisposed();
 
+            if (_shutdownCompletion != null)
+                throw new InvalidOperationException("Предыдущая сессия ещё останавливается.");
+
             if (_isStarting)
             {
                 throw new InvalidOperationException(
                     "Сессия уже запускается. Дождись результата предыдущего старта.");
             }
 
-            if (IsRunning)
+            if (!_shutdownFailed && _runner != null && _runner.IsRunning)
             {
                 throw new InvalidOperationException(
-                    $"Сессия уже запущена в режиме {Mode}. Вызови {nameof(ShutdownAsync)} перед повторным стартом.");
+                    $"Сессия уже запущена в режиме {_runner.GameMode.ToCore()}. Вызови {nameof(ShutdownAsync)} перед повторным стартом.");
             }
         }
     }

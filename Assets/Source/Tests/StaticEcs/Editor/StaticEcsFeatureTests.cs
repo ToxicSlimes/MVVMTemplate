@@ -39,6 +39,8 @@ namespace Core.Tests.StaticEcs
 
         private sealed class HealthRepository : StaticEcsRepository<FeatureWorld>
         {
+            public World<FeatureWorld>.Entity Spawn(bool typed) => typed ? CreateEntity<Default>() : CreateEntity();
+
             public World<FeatureWorld>.Entity Spawn(int value)
             {
                 var entity = CreateEntity();
@@ -207,6 +209,47 @@ namespace Core.Tests.StaticEcs
         public void Repository_WithoutWorld_Throws()
         {
             Assert.Throws<InvalidOperationException>(() => new HealthRepository());
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Repository_InCreatedWorld_PreservesNativeCreationError(bool typed)
+        {
+            using var runtime = new StaticEcsRuntime<FeatureWorld, FeatureSystems>();
+            Assert.That(World<FeatureWorld>.Status, Is.EqualTo(WorldStatus.Created));
+            var repository = new HealthRepository();
+            var native = Assert.Catch<InvalidOperationException>(() => World<FeatureWorld>.NewEntity<Default>());
+            var actual = Assert.Catch<InvalidOperationException>(() => repository.Spawn(typed));
+            Assert.That(actual.GetType(), Is.EqualTo(native.GetType()));
+            Assert.That(actual.Message, Is.EqualTo(native.Message));
+        }
+
+        private sealed class DeferredRepository : StaticEcsRepository<FeatureWorld>
+        {
+            public DeferredRepository() : base(allowDeferredWorld: true) { }
+
+            public World<FeatureWorld>.Entity Spawn(bool typed) => typed ? CreateEntity<Default>() : CreateEntity();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DeferredRepository_CreatesEntitiesOnlyWhileWorldIsInitialized(bool typed)
+        {
+            var repository = new DeferredRepository();
+            Assert.Throws<InvalidOperationException>(() => repository.Spawn(typed));
+            Assert.That(World<FeatureWorld>.Status, Is.EqualTo(WorldStatus.NotCreated));
+
+            using (var runtime = new StaticEcsRuntime<FeatureWorld, FeatureSystems>())
+            {
+                Assert.Throws<InvalidOperationException>(() => repository.Spawn(typed));
+                Assert.That(World<FeatureWorld>.Status, Is.EqualTo(WorldStatus.Created));
+                runtime.Initialize();
+                var entity = repository.Spawn(typed);
+                Assert.That(entity.Destroy(), Is.True);
+            }
+
+            Assert.Throws<InvalidOperationException>(() => repository.Spawn(typed));
+            Assert.That(World<FeatureWorld>.Status, Is.EqualTo(WorldStatus.NotCreated));
         }
     }
 }

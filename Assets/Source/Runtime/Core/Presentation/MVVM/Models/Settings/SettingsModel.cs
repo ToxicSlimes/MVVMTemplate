@@ -1,21 +1,12 @@
 using System;
-using Core.Abstractions.Services;
 using Core.Abstractions.MVVM.Models.Settings;
 using Core.Domain.Enums;
 using Core.Domain.Models;
-using UnityEngine;
 
 namespace Core.Presentation.MVVM.Models.Settings
 {
     public class SettingsModel : ISettingsModel
     {
-        private const string VideoSettingsKey = "Settings.Video";
-        private const string DisplaySettingsKey = "Settings.Display";
-        private const string ControlsSettingsKey = "Settings.Controls";
-        private const string GameSettingsKey = "Settings.Game";
-
-        private readonly IPrefsService _prefsService;
-
         private bool _isVisible;
         private SettingsTab _currentTab = SettingsTab.Audio;
 
@@ -52,22 +43,13 @@ namespace Core.Presentation.MVVM.Models.Settings
 
         public bool IsValid => true;
 
-        public SettingsModel(IPrefsService prefsService)
+        public SettingsModel()
         {
-            _prefsService = prefsService;
-
             Audio = new AudioSettings();
             Video = new VideoSettings();
             Display = new DisplaySettings();
             Controls = new ControlsSettings();
             Game = new GameSettings();
-        }
-
-        public void Apply()
-        {
-            ApplyVideoSettings();
-            ApplyDisplaySettings();
-            SaveToPlayerPrefs();
         }
 
         public void ResetToDefaults()
@@ -76,22 +58,6 @@ namespace Core.Presentation.MVVM.Models.Settings
             Display.Reset();
             Controls.Reset();
             Game.Reset();
-        }
-
-        public void LoadFromPlayerPrefs()
-        {
-            LoadVideoFromPrefs();
-            LoadDisplayFromPrefs();
-            LoadControlsFromPrefs();
-            LoadGameFromPrefs();
-        }
-
-        public void SaveToPlayerPrefs()
-        {
-            SaveVideoToPrefs();
-            SaveDisplayToPrefs();
-            SaveControlsToPrefs();
-            SaveGameToPrefs();
         }
 
         public void Reset()
@@ -105,127 +71,6 @@ namespace Core.Presentation.MVVM.Models.Settings
         {
             IsVisibleChanged = null;
             CurrentTabChanged = null;
-        }
-
-        private void ApplyVideoSettings()
-        {
-            QualitySettings.SetQualityLevel((int)Video.Quality);
-            QualitySettings.vSyncCount = Video.IsVSync ? 1 : 0;
-#if !UNITY_WEBGL || UNITY_EDITOR
-            UnityEngine.Application.targetFrameRate = (int)Video.TargetFps;
-#endif
-            if (UnityEngine.Application.isMobilePlatform)
-            {
-                return;
-            }
-
-            Screen.fullScreen = Video.IsFullscreen;
-
-            if (Video.ResolutionIndex >= 0 && Video.ResolutionIndex < Screen.resolutions.Length)
-            {
-                var res = Screen.resolutions[Video.ResolutionIndex];
-                Screen.SetResolution(res.width, res.height, Video.IsFullscreen);
-            }
-        }
-
-        private void ApplyDisplaySettings()
-        {
-        }
-
-        private void LoadVideoFromPrefs()
-        {
-            var data = _prefsService.Load<VideoSettingsData>(VideoSettingsKey);
-            if (data == null) return;
-
-            Video.ResolutionIndex = data.ResolutionIndex;
-            Video.Quality = data.Quality;
-            Video.IsFullscreen = data.IsFullscreen;
-            Video.IsVSync = data.IsVSync;
-            Video.ShowFps = data.ShowFps;
-            Video.TargetFps = data.TargetFps;
-        }
-
-        private void LoadDisplayFromPrefs()
-        {
-            var data = _prefsService.Load<DisplaySettingsData>(DisplaySettingsKey);
-            if (data == null) return;
-
-            Display.Brightness = data.Brightness;
-            Display.Gamma = data.Gamma;
-            Display.UiScale = data.UiScale;
-            Display.IsColorblindMode = data.IsColorblindMode;
-            Display.ColorblindType = data.ColorblindType;
-        }
-
-        private void LoadControlsFromPrefs()
-        {
-            var data = _prefsService.Load<ControlsSettingsData>(ControlsSettingsKey);
-            if (data == null) return;
-
-            Controls.MouseSensitivity = data.MouseSensitivity;
-            Controls.InvertYAxis = data.InvertYAxis;
-        }
-
-        private void LoadGameFromPrefs()
-        {
-            var data = _prefsService.Load<GameSettingsData>(GameSettingsKey);
-            if (data == null) return;
-
-            Game.Language = data.Language;
-            Game.IsAutoSave = data.IsAutoSave;
-            Game.ShowTutorials = data.ShowTutorials;
-            Game.ScreenShake = data.ScreenShake;
-            Game.MatureContent = data.MatureContent;
-        }
-
-        private void SaveVideoToPrefs()
-        {
-            var data = new VideoSettingsData
-            {
-                ResolutionIndex = Video.ResolutionIndex,
-                Quality = Video.Quality,
-                IsFullscreen = Video.IsFullscreen,
-                IsVSync = Video.IsVSync,
-                ShowFps = Video.ShowFps,
-                TargetFps = Video.TargetFps
-            };
-            _prefsService.Save(VideoSettingsKey, data);
-        }
-
-        private void SaveDisplayToPrefs()
-        {
-            var data = new DisplaySettingsData
-            {
-                Brightness = Display.Brightness,
-                Gamma = Display.Gamma,
-                UiScale = Display.UiScale,
-                IsColorblindMode = Display.IsColorblindMode,
-                ColorblindType = Display.ColorblindType
-            };
-            _prefsService.Save(DisplaySettingsKey, data);
-        }
-
-        private void SaveControlsToPrefs()
-        {
-            var data = new ControlsSettingsData
-            {
-                MouseSensitivity = Controls.MouseSensitivity,
-                InvertYAxis = Controls.InvertYAxis
-            };
-            _prefsService.Save(ControlsSettingsKey, data);
-        }
-
-        private void SaveGameToPrefs()
-        {
-            var data = new GameSettingsData
-            {
-                Language = Game.Language,
-                IsAutoSave = Game.IsAutoSave,
-                ShowTutorials = Game.ShowTutorials,
-                ScreenShake = Game.ScreenShake,
-                MatureContent = Game.MatureContent
-            };
-            _prefsService.Save(GameSettingsKey, data);
         }
     }
 
@@ -285,13 +130,14 @@ namespace Core.Presentation.MVVM.Models.Settings
 
         public void Reset()
         {
-            _masterVolume = 1f;
-            _musicVolume = 0.7f;
-            _sfxVolume = 0.8f;
+            var defaults = AudioSettingsData.Default;
+            _masterVolume = defaults.MasterVolume;
+            _musicVolume = defaults.MusicVolume;
+            _sfxVolume = defaults.SfxVolume;
             _voiceVolume = 1f;
-            _isMuteAll = false;
-            _isMuteMusic = false;
-            _isMuteSfx = false;
+            _isMuteAll = defaults.IsMasterMuted;
+            _isMuteMusic = defaults.IsMusicMuted;
+            _isMuteSfx = defaults.IsSfxMuted;
             AudioSettingsChanged?.Invoke();
         }
     }
@@ -345,7 +191,7 @@ namespace Core.Presentation.MVVM.Models.Settings
 
         public void Reset()
         {
-            _resolutionIndex = Screen.resolutions.Length > 0 ? Screen.resolutions.Length - 1 : 0;
+            _resolutionIndex = 0;
             _quality = QualityPreset.High;
             _isFullscreen = true;
             _isVSync = true;
@@ -368,19 +214,19 @@ namespace Core.Presentation.MVVM.Models.Settings
         public float Brightness
         {
             get => _brightness;
-            set { _brightness = Mathf.Clamp01(value); DisplaySettingsChanged?.Invoke(); }
+            set { _brightness = Math.Clamp(value, 0f, 1f); DisplaySettingsChanged?.Invoke(); }
         }
 
         public float Gamma
         {
             get => _gamma;
-            set { _gamma = Mathf.Clamp(value, 0.5f, 2f); DisplaySettingsChanged?.Invoke(); }
+            set { _gamma = Math.Clamp(value, 0.5f, 2f); DisplaySettingsChanged?.Invoke(); }
         }
 
         public float UiScale
         {
             get => _uiScale;
-            set { _uiScale = Mathf.Clamp(value, 0.75f, 1.5f); DisplaySettingsChanged?.Invoke(); }
+            set { _uiScale = Math.Clamp(value, 0.75f, 1.5f); DisplaySettingsChanged?.Invoke(); }
         }
 
         public bool IsColorblindMode
@@ -416,7 +262,7 @@ namespace Core.Presentation.MVVM.Models.Settings
         public float MouseSensitivity
         {
             get => _mouseSensitivity;
-            set { _mouseSensitivity = Mathf.Clamp(value, 0.1f, 10f); ControlsSettingsChanged?.Invoke(); }
+            set { _mouseSensitivity = Math.Clamp(value, 0.1f, 10f); ControlsSettingsChanged?.Invoke(); }
         }
 
         public bool InvertYAxis

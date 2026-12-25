@@ -7,6 +7,8 @@ namespace Core.Abstractions.MVVM.Views
 {
     public class ViewShowParams
     {
+        public Func<bool> CanShow { get; set; }
+
         public ViewDisplayMode DisplayMode { get; private set; } = ViewDisplayMode.Single;
 
         public ViewTransitionStyle TransitionStyle { get; private set; } = ViewTransitionStyle.Fade;

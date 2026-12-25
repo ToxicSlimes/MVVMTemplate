@@ -118,8 +118,188 @@ namespace Core.Tests.StaticEcs
         private sealed class Feature : INetworkStaticEcsFeature
         {
             public readonly Counter System = new Counter();
+            public bool AddFailingSystem;
+
             public void Configure(StaticEcsRuntime<NetworkWorld, NetworkSystems> runtime, Reflex.Core.Container container)
-                => runtime.Add(System);
+            {
+                runtime.Add(System);
+                if (AddFailingSystem) runtime.Add(new ThrowOnInit(), 1);
+            }
+        }
+
+        private sealed class DeferredFeature : StaticEcsFeature, INetworkStaticEcsFeature
+        {
+            public readonly Counter System = new Counter();
+            public readonly Counter DirectSystem = new Counter();
+            public int ConfigureCount;
+            public bool FailConfigure, FailInit, AddDirectSystem;
+
+            public DeferredFeature()
+            {
+                AddSystem(System);
+                Enable();
+            }
+
+            public void Configure(StaticEcsRuntime<NetworkWorld, NetworkSystems> runtime, Reflex.Core.Container container)
+            {
+                ConfigureCount++;
+                runtime.Add(this);
+                if (FailConfigure) throw new InvalidOperationException("configure failed");
+                if (AddDirectSystem)
+                {
+                    runtime.Add(DirectSystem);
+                    runtime.Add(new ThrowOnInit(), 1);
+                }
+                if (FailInit) runtime.Add(new FailingGroup(), 1);
+            }
+        }
+
+        private sealed class FailingGroup : StaticEcsFeature
+        {
+            public FailingGroup() => AddSystem(new ThrowOnInit());
+        }
+
+        private sealed class GroupRegistration : INetworkStaticEcsFeature
+        {
+            private readonly DeferredFeature _group;
+
+            public GroupRegistration(DeferredFeature group) => _group = group;
+
+            public void Configure(StaticEcsRuntime<NetworkWorld, NetworkSystems> runtime, Reflex.Core.Container container)
+                => _group.Configure(runtime, container);
+        }
+
+        private sealed class ThrowOnInit : ISystem
+        {
+            public void Init() => throw new InvalidOperationException("init failed");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DeferredOwner_RejectsDirectSystemsBeforeAnyInit(bool fromGroup)
+        {
+            var group = new DeferredFeature { AddDirectSystem = fromGroup };
+            var direct = new Feature { AddFailingSystem = true };
+            var builder = new Reflex.Core.ContainerBuilder();
+            builder.AddSingleton(new DeferredNetworkWorld());
+            builder.AddSingleton(group, typeof(INetworkStaticEcsFeature));
+            if (!fromGroup) builder.AddSingleton(direct, typeof(INetworkStaticEcsFeature));
+            using var container = builder.Build();
+            using var owner = new StaticEcsOwner();
+            owner.Initialize(container, false);
+
+            var error = Assert.Throws<NotSupportedException>(owner.StartNetwork);
+            Assert.That(error.Message, Does.Contain(nameof(StaticEcsFeature)));
+            Assert.That(group.System.InitCount, Is.Zero);
+            Assert.That((fromGroup ? group.DirectSystem : direct.System).InitCount, Is.Zero);
+            Assert.That(owner.NetworkActive, Is.False);
+            Assert.That(World<NetworkWorld>.Status, Is.EqualTo(WorldStatus.NotCreated));
+            Assert.That(World<ViewWorld>.Status, Is.EqualTo(WorldStatus.Initialized));
+        }
+
+        [Test]
+        public void NonDeferredOwner_CanRestartWithDirectSystems()
+        {
+            var feature = new Feature();
+            var builder = new Reflex.Core.ContainerBuilder();
+            builder.AddSingleton(feature, typeof(INetworkStaticEcsFeature));
+            using var container = builder.Build();
+            using var owner = new StaticEcsOwner();
+            owner.Initialize(container, false);
+            owner.Update();
+            owner.StopNetwork();
+            Assert.That(feature.System.DestroyCount, Is.EqualTo(1));
+            Assert.That(World<NetworkWorld>.Status, Is.EqualTo(WorldStatus.NotCreated));
+
+            owner.StartNetwork();
+            owner.Update();
+            Assert.That(owner.NetworkActive, Is.True);
+            Assert.That(feature.System.InitCount, Is.EqualTo(2));
+            Assert.That(feature.System.UpdateCount, Is.EqualTo(2));
+            owner.StopNetwork();
+            Assert.That(feature.System.DestroyCount, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void DeferredOwner_OnlyRunsViewUntilExplicitNetworkStartAndCanRestart()
+        {
+            var feature = new DeferredFeature();
+            var builder = new Reflex.Core.ContainerBuilder();
+            builder.AddSingleton(new DeferredNetworkWorld());
+            builder.AddSingleton(feature, typeof(INetworkStaticEcsFeature));
+            using var container = builder.Build();
+            using var owner = new StaticEcsOwner();
+            owner.Initialize(container, false);
+            var viewTick = World<ViewWorld>.CurrentTick;
+            owner.Update();
+            owner.UpdateNetwork();
+            owner.StopNetwork();
+
+            Assert.That(World<NetworkWorld>.Status, Is.EqualTo(WorldStatus.NotCreated));
+            Assert.That(owner.NetworkActive, Is.False);
+            Assert.That(feature.ConfigureCount, Is.Zero);
+            Assert.That(feature.System.InitCount, Is.Zero);
+            Assert.That(feature.System.UpdateCount, Is.Zero);
+            Assert.That(feature.System.DestroyCount, Is.Zero);
+            Assert.That(World<ViewWorld>.CurrentTick, Is.EqualTo(viewTick + 1));
+
+            owner.StartNetwork();
+            owner.StartNetwork();
+            owner.Update();
+            Assert.That(owner.NetworkActive, Is.True);
+            Assert.That(feature.ConfigureCount, Is.EqualTo(1));
+            Assert.That(feature.System.InitCount, Is.EqualTo(1));
+            Assert.That(feature.System.UpdateCount, Is.Zero);
+            owner.UpdateNetwork();
+            owner.StopNetwork();
+            owner.StopNetwork();
+            Assert.That(owner.NetworkActive, Is.False);
+            Assert.That(World<NetworkWorld>.Status, Is.EqualTo(WorldStatus.NotCreated));
+            Assert.That(feature.System.DestroyCount, Is.EqualTo(1));
+
+            using (var foreign = new StaticEcsRuntime<NetworkWorld, NetworkSystems>())
+            {
+                Assert.Throws<InvalidOperationException>(owner.StartNetwork);
+                owner.StopNetwork();
+                Assert.That(owner.NetworkActive, Is.False);
+                Assert.That(World<NetworkWorld>.Status, Is.EqualTo(WorldStatus.Created));
+            }
+
+            owner.StartNetwork();
+            owner.UpdateNetwork();
+            Assert.That(feature.ConfigureCount, Is.EqualTo(2));
+            Assert.That(feature.System.InitCount, Is.EqualTo(2));
+            Assert.That(feature.System.UpdateCount, Is.EqualTo(2));
+            Assert.That(World<ViewWorld>.CurrentTick, Is.EqualTo(viewTick + 2));
+        }
+
+        [TestCase(true, "configure failed")]
+        [TestCase(false, "init failed")]
+        public void DeferredOwner_FailedStartKeepsViewAndCanRetry(bool failConfigure, string message)
+        {
+            var feature = new DeferredFeature { FailConfigure = failConfigure, FailInit = !failConfigure };
+            var builder = new Reflex.Core.ContainerBuilder();
+            builder.AddSingleton(new DeferredNetworkWorld());
+            builder.AddSingleton(new GroupRegistration(feature), typeof(INetworkStaticEcsFeature));
+            using var container = builder.Build();
+            using var owner = new StaticEcsOwner();
+            owner.Initialize(container, false);
+
+            Assert.That(Assert.Throws<InvalidOperationException>(owner.StartNetwork).Message, Is.EqualTo(message));
+            Assert.That(owner.NetworkActive, Is.False);
+            Assert.That(World<NetworkWorld>.Status, Is.EqualTo(WorldStatus.NotCreated));
+            Assert.That(feature.System.InitCount, Is.EqualTo(failConfigure ? 0 : 1));
+            Assert.That(feature.System.DestroyCount, Is.EqualTo(failConfigure ? 0 : 1));
+            var viewTick = World<ViewWorld>.CurrentTick;
+            owner.Update();
+            Assert.That(World<ViewWorld>.CurrentTick, Is.EqualTo(viewTick + 1));
+
+            feature.FailConfigure = feature.FailInit = false;
+            owner.StartNetwork();
+            owner.UpdateNetwork();
+            Assert.That(owner.NetworkActive, Is.True);
+            Assert.That(feature.ConfigureCount, Is.EqualTo(2));
+            Assert.That(feature.System.UpdateCount, Is.EqualTo(1));
         }
 
         [Test]
