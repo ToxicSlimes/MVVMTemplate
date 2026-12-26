@@ -130,7 +130,10 @@ namespace Core.Network.FusionAdapter.Runner
 
                 if (!result.IsOk)
                 {
-                    _logger.Error("[Network] Старт сессии провален: {0} ({1})", result.ShutdownReason, result.ErrorMessage);
+                    if (result.ShutdownReason == NetworkShutdownReason.OperationCanceled && cancellationToken.IsCancellationRequested)
+                        _logger.Info("[Network] Старт сессии отменён: {0} ({1})", result.ShutdownReason, result.ErrorMessage);
+                    else
+                        _logger.Error("[Network] Старт сессии провален: {0} ({1})", result.ShutdownReason, result.ErrorMessage);
                     DestroyRunnerObject();
                     return result;
                 }
