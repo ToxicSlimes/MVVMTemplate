@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-UNITY_VERSION="${UNITY_VERSION:-6000.3.17f1}"
+UNITY_VERSION="${UNITY_VERSION:-6000.6.2f1}"
 PROJECT_PATH="$(cd "$(dirname "$0")/.." && pwd)"
 LOG_FILE="$PROJECT_PATH/Logs/ci-compile.log"
 

@@ -6648,7 +6648,7 @@ namespace Fusion.Editor {
       }
 
       if (list.Count == 1) {
-        if (hadFallback && AssetDatabaseUtils.SetLabel(list[0], GlobalAssetLabel, true)) {
+        if (hadFallback && list[0] != NetworkProjectConfigUtilities.BundledConfigPath && AssetDatabaseUtils.SetLabel(list[0], GlobalAssetLabel, true)) {
           EditorUtility.SetDirty(AssetDatabase.LoadMainAssetAtPath(list[0]));
           FusionEditorLog.Log($"Set '{list[0]}' as the default asset for '{type.Name}'");
         }
@@ -17884,6 +17884,10 @@ namespace Fusion.Editor {
     [InitializeOnLoadMethod]
     public static void EnsurePhotonAppSettingsAssetExists() {
       if (UnityEditorInternal.InternalEditorUtility.inBatchMode) {
+        const string path = "Assets/Photon/Fusion/Resources/PhotonAppSettings.asset";
+        if (System.IO.File.Exists(path) && AssetDatabase.GetMainAssetTypeAtPath(path) == null) {
+          return;
+        }
         FusionGlobalScriptableObjectUtils.EnsureAssetExists<PhotonAppSettings>();
       }
     }
@@ -18989,6 +18993,7 @@ namespace Fusion.Editor {
   /// </summary>
   [InitializeOnLoad]
   public static class NetworkProjectConfigUtilities {
+    internal const string BundledConfigPath = "Assets/Photon/Fusion/NetworkProjectConfig.fusion";
 
     // Constructor runs on project load, allows for startup check for existence of NPC asset.
     static NetworkProjectConfigUtilities() {
@@ -19010,6 +19015,9 @@ namespace Fusion.Editor {
     [InitializeOnLoadMethod]
     public static void EnsureNetworkProjectConfigAssetExists() {
       if (UnityEditorInternal.InternalEditorUtility.inBatchMode) {
+        if (File.Exists(BundledConfigPath) && AssetDatabase.GetMainAssetTypeAtPath(BundledConfigPath) == null) {
+          return;
+        }
         FusionGlobalScriptableObjectUtils.EnsureAssetExists<NetworkProjectConfigAsset>();
       }
     }

@@ -1,5 +1,5 @@
 param(
-    [string]$UnityVersion = "6000.3.17f1",
+    [string]$UnityVersion = "6000.6.2f1",
     [string]$ProjectPath = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 )
 
