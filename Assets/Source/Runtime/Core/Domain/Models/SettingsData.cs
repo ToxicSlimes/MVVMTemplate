@@ -8,6 +8,7 @@ namespace Core.Domain.Models
     {
         public int ResolutionIndex;
         public QualityPreset Quality = QualityPreset.High;
+        public string QualityName;
         public bool IsFullscreen = true;
         public bool IsVSync = true;
         public bool ShowFps;

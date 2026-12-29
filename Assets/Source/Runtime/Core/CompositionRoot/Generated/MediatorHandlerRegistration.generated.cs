@@ -62,6 +62,7 @@ namespace Core.DependencyInjection.Generated
         {
             // Request Handlers
             builder.AddHandler<AddItemCommand, Nothing, AddItemHandler>();
+            builder.AddHandler<ApplySettingsCommand, Nothing, ApplySettingsHandler>();
             builder.AddHandler<ApplyThemeCommand, Nothing, ApplyThemeHandler>();
             builder.AddHandler<ClearContainerCommand, Nothing, ClearContainerHandler>();
             builder.AddHandler<ConfirmDialogQuery, bool, ConfirmDialogHandler>();

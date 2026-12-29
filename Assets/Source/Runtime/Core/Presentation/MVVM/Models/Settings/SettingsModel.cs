@@ -147,7 +147,7 @@ namespace Core.Presentation.MVVM.Models.Settings
         public event Action VideoSettingsChanged;
 
         private int _resolutionIndex;
-        private QualityPreset _quality = QualityPreset.High;
+        private QualityPreset _quality = (QualityPreset)(-1);
         private bool _isFullscreen = true;
         private bool _isVSync = true;
         private bool _showFps;
@@ -192,7 +192,7 @@ namespace Core.Presentation.MVVM.Models.Settings
         public void Reset()
         {
             _resolutionIndex = 0;
-            _quality = QualityPreset.High;
+            _quality = (QualityPreset)(-1);
             _isFullscreen = true;
             _isVSync = true;
             _showFps = false;

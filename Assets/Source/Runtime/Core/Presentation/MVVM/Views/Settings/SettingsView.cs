@@ -1,8 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Core.Abstractions.Services.Input;
 using Core.Domain.Enums;
-using Core.Presentation.MVVM.Views;
 using R3;
 using Reflex.Attributes;
 using Core.Presentation.MVVM.ViewModels.Settings;
@@ -98,17 +98,50 @@ namespace Core.Presentation.MVVM.Views.Settings
         protected override void BindPanel(ref DisposableBag disposables)
         {
             InitializeTabArrays();
-            SetupDropdowns();
+            var model = ViewModel;
+            SettingsViewBindings.SetOptions(_resolutionDropdown, model.ResolutionChoices);
+            SettingsViewBindings.SetOptions(_targetFpsDropdown, new[] { "30 FPS", "60 FPS", "120 FPS", "Unlimited" });
+            SettingsViewBindings.SetOptions(_colorblindTypeDropdown, Enum.GetNames(typeof(ColorblindType)));
+            SettingsViewBindings.SetOptions(_languageDropdown, Enum.GetNames(typeof(GameLanguage)));
 
-            BindCloseButtons(ref disposables);
-            BindTabs(ref disposables);
-            BindKeyboardNavigation(ref disposables);
-            BindAudioSettings(ref disposables);
-            BindVideoSettings(ref disposables);
-            BindDisplaySettings(ref disposables);
-            BindControlsSettings(ref disposables);
-            BindGameSettings(ref disposables);
-            BindFooterButtons(ref disposables);
+            Bind(_dimBackground, model.CloseCommand, ref disposables);
+            Bind(_closeButton, model.CloseCommand, ref disposables);
+            SettingsViewBindings.BindTabs(model, _tabToggles, UpdateTabVisuals, ref disposables);
+            SettingsViewBindings.BindKeyboardNavigation(_inputService, model, ref disposables);
+
+            _masterVolumeSlider.BindTo(model.MasterVolume, _masterVolumeValue, "{0:P0}", ref disposables);
+            _musicVolumeSlider.BindTo(model.MusicVolume, _musicVolumeValue, "{0:P0}", ref disposables);
+            _sfxVolumeSlider.BindTo(model.SfxVolume, _sfxVolumeValue, "{0:P0}", ref disposables);
+            _voiceVolumeSlider.BindTo(model.VoiceVolume, _voiceVolumeValue, "{0:P0}", ref disposables);
+            _muteAllToggle.BindTo(model.IsMuteAll, ref disposables);
+            _muteMusicToggle.BindTo(model.IsMuteMusic, ref disposables);
+            _muteSfxToggle.BindTo(model.IsMuteSfx, ref disposables);
+
+            SettingsViewBindings.BindResolution(_resolutionDropdown, model, ref disposables);
+            SettingsViewBindings.BindQuality(_qualityDropdown, model, ref disposables);
+            _fullscreenToggle.BindTo(model.IsFullscreen, ref disposables);
+            _vsyncToggle.BindTo(model.IsVSync, ref disposables);
+            _showFpsToggle.BindTo(model.ShowFps, ref disposables);
+            SettingsViewBindings.BindTargetFps(_targetFpsDropdown, model.TargetFps, ref disposables);
+
+            _brightnessSlider.BindTo(model.Brightness, _brightnessValue, "{0:P0}", ref disposables);
+            SettingsViewBindings.BindSlider(_gammaSlider, model.Gamma, _gammaValue, 0.5f, 2f, "{0:F1}", ref disposables);
+            SettingsViewBindings.BindSlider(_uiScaleSlider, model.UiScale, _uiScaleValue, 0.75f, 1.5f, "{0:P0}", ref disposables);
+            _colorblindModeToggle.BindTo(model.IsColorblindMode, ref disposables);
+            _colorblindTypeDropdown.BindToEnum(model.ColorblindType, ref disposables);
+
+            SettingsViewBindings.BindSlider(_mouseSensitivitySlider, model.MouseSensitivity, _mouseSensitivityValue,
+                0.1f, 10f, "{0:F1}", ref disposables);
+            _invertYAxisToggle.BindTo(model.InvertYAxis, ref disposables);
+            _languageDropdown.BindToEnum(model.Language, ref disposables);
+            _autoSaveToggle.BindTo(model.IsAutoSave, ref disposables);
+            _showTutorialsToggle.BindTo(model.ShowTutorials, ref disposables);
+            _screenShakeToggle.BindTo(model.ScreenShake, ref disposables);
+            _matureContentToggle.BindTo(model.MatureContent, ref disposables);
+
+            Bind(_applyButton, model.ApplyCommand, ref disposables);
+            Bind(_resetButton, model.ResetCommand, ref disposables);
+            Bind(_cancelButton, model.CancelCommand, ref disposables);
         }
 
         private void InitializeTabArrays()
@@ -119,66 +152,6 @@ namespace Core.Presentation.MVVM.Views.Settings
                 .Where(t => t != null)
                 .Select(t => t.GetComponent<Image>())
                 .ToArray();
-        }
-
-        private void SetupDropdowns()
-        {
-            if (_resolutionDropdown != null)
-            {
-                _resolutionDropdown.ClearOptions();
-                var resolutions = ViewModel.ResolutionChoices.ToList();
-                _resolutionDropdown.AddOptions(resolutions);
-            }
-
-            if (_qualityDropdown != null)
-            {
-                _qualityDropdown.ClearOptions();
-                _qualityDropdown.AddOptions(Enum.GetNames(typeof(QualityPreset)).ToList());
-            }
-
-            if (_targetFpsDropdown != null)
-            {
-                _targetFpsDropdown.ClearOptions();
-                _targetFpsDropdown.AddOptions(new[] { "30 FPS", "60 FPS", "120 FPS", "Unlimited" }.ToList());
-            }
-
-            if (_colorblindTypeDropdown != null)
-            {
-                _colorblindTypeDropdown.ClearOptions();
-                _colorblindTypeDropdown.AddOptions(Enum.GetNames(typeof(ColorblindType)).ToList());
-            }
-
-            if (_languageDropdown != null)
-            {
-                _languageDropdown.ClearOptions();
-                _languageDropdown.AddOptions(Enum.GetNames(typeof(GameLanguage)).ToList());
-            }
-        }
-
-        private void BindCloseButtons(ref DisposableBag disposables)
-        {
-            Bind(_dimBackground, ViewModel.CloseCommand, ref disposables);
-            Bind(_closeButton, ViewModel.CloseCommand, ref disposables);
-        }
-
-        private void BindTabs(ref DisposableBag disposables)
-        {
-            for (var i = 0; i < _tabToggles.Length; i++)
-            {
-                if (_tabToggles[i] == null) continue;
-
-                var tab = (SettingsTab)i;
-
-                _tabToggles[i].onValueChanged.AsObservable()
-                    .Where(isOn => isOn)
-                    .Subscribe((tab, ViewModel.SelectTabCommand), static (_, state) =>
-                        state.Item2.Execute(state.tab))
-                    .AddTo(ref disposables);
-            }
-
-            ViewModel.CurrentTab
-                .Subscribe(this, static (tab, self) => self.UpdateTabVisuals(tab))
-                .AddTo(ref disposables);
         }
 
         private void UpdateTabVisuals(SettingsTab selectedTab)
@@ -199,146 +172,147 @@ namespace Core.Presentation.MVVM.Views.Settings
                     _tabImages[i].color = isSelected ? _tabSelectedColor : _tabNormalColor;
             }
         }
+    }
 
-        private void BindKeyboardNavigation(ref DisposableBag disposables)
+    internal static class SettingsViewBindings
+    {
+        internal static void SetOptions(BaseDropdown dropdown, IEnumerable<string> options)
         {
-            if (_inputService == null) return;
+            if (dropdown == null) return;
+            dropdown.ClearOptions();
+            dropdown.AddOptions(options.ToList());
+        }
 
-            _inputService.OnNavigate
-                .Where(this, static (_, self) => self.ViewModel.IsVisible.CurrentValue)
+        internal static void BindTabs(SettingsViewModel model, Toggle[] toggles,
+            Action<SettingsTab> updateVisuals, ref DisposableBag disposables)
+        {
+            for (var i = 0; i < toggles.Length; i++)
+            {
+                if (toggles[i] == null) continue;
+
+                var tab = (SettingsTab)i;
+
+                toggles[i].onValueChanged.AsObservable()
+                    .Where(isOn => isOn)
+                    .Subscribe((tab, model.SelectTabCommand), static (_, state) =>
+                        state.Item2.Execute(state.tab))
+                    .AddTo(ref disposables);
+            }
+
+            model.CurrentTab.Subscribe(updateVisuals)
+                .AddTo(ref disposables);
+        }
+
+        internal static void BindKeyboardNavigation(IInputService inputService, SettingsViewModel model,
+            ref DisposableBag disposables)
+        {
+            if (inputService == null) return;
+
+            inputService.OnNavigate
+                .Where(model, static (_, vm) => vm.IsVisible.CurrentValue)
                 .Where(static dir => Mathf.Abs(dir.x) > 0.5f)
                 .ThrottleFirst(TimeSpan.FromMilliseconds(200))
-                .Subscribe(this, static (dir, self) =>
+                .Subscribe(model, static (dir, vm) =>
                 {
                     if (dir.x > 0)
-                        self.ViewModel.NextTabCommand.Execute(Unit.Default);
+                        vm.NextTabCommand.Execute(Unit.Default);
                     else
-                        self.ViewModel.PreviousTabCommand.Execute(Unit.Default);
+                        vm.PreviousTabCommand.Execute(Unit.Default);
                 })
                 .AddTo(ref disposables);
 
-            _inputService.OnCancel
-                .Where(this, static (_, self) => self.ViewModel.IsVisible.CurrentValue)
-                .Subscribe(ViewModel.CancelCommand, static (_, cmd) => cmd.Execute(Unit.Default))
+            inputService.OnCancel
+                .Where(model, static (_, vm) => vm.IsVisible.CurrentValue)
+                .Subscribe(model.CancelCommand, static (_, cmd) => cmd.Execute(Unit.Default))
                 .AddTo(ref disposables);
         }
 
-        private void BindAudioSettings(ref DisposableBag disposables)
+        internal static void BindResolution(BaseDropdown dropdown, SettingsViewModel model, ref DisposableBag disposables)
         {
-            _masterVolumeSlider.BindTo(ViewModel.MasterVolume, _masterVolumeValue, "{0:P0}", ref disposables);
-            _musicVolumeSlider.BindTo(ViewModel.MusicVolume, _musicVolumeValue, "{0:P0}", ref disposables);
-            _sfxVolumeSlider.BindTo(ViewModel.SfxVolume, _sfxVolumeValue, "{0:P0}", ref disposables);
-            _voiceVolumeSlider.BindTo(ViewModel.VoiceVolume, _voiceVolumeValue, "{0:P0}", ref disposables);
-
-            _muteAllToggle.BindTo(ViewModel.IsMuteAll, ref disposables);
-            _muteMusicToggle.BindTo(ViewModel.IsMuteMusic, ref disposables);
-            _muteSfxToggle.BindTo(ViewModel.IsMuteSfx, ref disposables);
+            if (dropdown == null) return;
+            model.ResolutionIndex.Subscribe((dropdown, model), static (rawIndex, state) =>
+                    state.dropdown.SetValueWithoutNotify(state.model.GetResolutionChoiceIndex(rawIndex)))
+                .AddTo(ref disposables);
+            dropdown.onValueChanged.AsObservable()
+                .Subscribe(model, static (index, vm) => vm.SelectResolutionChoice(index))
+                .AddTo(ref disposables);
         }
 
-        private void BindVideoSettings(ref DisposableBag disposables)
+        internal static void BindQuality(BaseDropdown dropdown, SettingsViewModel model, ref DisposableBag disposables)
         {
-            if (_resolutionDropdown != null)
+            if (dropdown == null) return;
+
+            var names = model.GetQualityChoices();
+            dropdown.interactable = names.Length != 0;
+            var unavailable = false;
+            var updatingSelection = false;
+            model.Quality.Subscribe(ordinal =>
             {
-                ViewModel.ResolutionIndex.Subscribe(this, static (rawIndex, self) =>
-                    self._resolutionDropdown.SetValueWithoutNotify(self.ViewModel.GetResolutionChoiceIndex(rawIndex)))
-                    .AddTo(ref disposables);
-                _resolutionDropdown.onValueChanged.AsObservable()
-                    .Subscribe(ViewModel, static (index, vm) => vm.SelectResolutionChoice(index))
-                    .AddTo(ref disposables);
-            }
+                var index = model.GetQualityChoiceIndex(ordinal, names);
+                unavailable = index < 0;
+                dropdown.ClearOptions();
+                if (unavailable)
+                    dropdown.options.Add(new TMP_Dropdown.OptionData("—"));
+                dropdown.AddOptions(names.ToList());
+                dropdown.SetValueWithoutNotify(unavailable ? 0 : index);
+                updatingSelection = true;
+                try
+                {
+                    dropdown.SelectedIndex.Value = dropdown.value;
+                }
+                finally
+                {
+                    updatingSelection = false;
+                }
+            }).AddTo(ref disposables);
+            dropdown.SelectedIndex.Skip(1)
+                .Where(_ => !updatingSelection)
+                .Select(index => unavailable ? index - 1 : index)
+                .Where(index => (uint)index < (uint)names.Length)
+                .Subscribe(index => model.SelectQualityChoice(names[index]))
+                .AddTo(ref disposables);
+        }
 
-            if (_qualityDropdown != null)
-                _qualityDropdown.BindToEnum(ViewModel.Quality, ref disposables);
-
-            _fullscreenToggle.BindTo(ViewModel.IsFullscreen, ref disposables);
-            _vsyncToggle.BindTo(ViewModel.IsVSync, ref disposables);
-            _showFpsToggle.BindTo(ViewModel.ShowFps, ref disposables);
-
-            if (_targetFpsDropdown == null)
-                return;
-            {
-                ViewModel.TargetFps
-                    .Subscribe(_targetFpsDropdown, static (fps, dd) =>
+        internal static void BindTargetFps(BaseDropdown dropdown, ReactiveProperty<TargetFpsOption> property,
+            ref DisposableBag disposables)
+        {
+            if (dropdown == null) return;
+            property
+                .Subscribe(dropdown, static (fps, dd) =>
+                {
+                    dd.value = fps switch
                     {
-                        dd.value = fps switch
-                        {
-                            TargetFpsOption.Fps30 => 0,
-                            TargetFpsOption.Fps60 => 1,
-                            TargetFpsOption.Fps120 => 2,
-                            TargetFpsOption.Unlimited => 3,
-                            _ => 1
-                        };
-                    })
-                    .AddTo(ref disposables);
+                        TargetFpsOption.Fps30 => 0,
+                        TargetFpsOption.Fps60 => 1,
+                        TargetFpsOption.Fps120 => 2,
+                        TargetFpsOption.Unlimited => 3,
+                        _ => 1
+                    };
+                })
+                .AddTo(ref disposables);
 
-                _targetFpsDropdown.onValueChanged.AsObservable()
-                    .Subscribe(ViewModel.TargetFps, static (v, prop) =>
+            dropdown.onValueChanged.AsObservable()
+                .Subscribe(property, static (v, prop) =>
+                {
+                    prop.Value = v switch
                     {
-                        prop.Value = v switch
-                        {
-                            0 => TargetFpsOption.Fps30,
-                            1 => TargetFpsOption.Fps60,
-                            2 => TargetFpsOption.Fps120,
-                            3 => TargetFpsOption.Unlimited,
-                            _ => TargetFpsOption.Fps60
-                        };
-                    })
-                    .AddTo(ref disposables);
-            }
+                        0 => TargetFpsOption.Fps30,
+                        1 => TargetFpsOption.Fps60,
+                        2 => TargetFpsOption.Fps120,
+                        3 => TargetFpsOption.Unlimited,
+                        _ => TargetFpsOption.Fps60
+                    };
+                })
+                .AddTo(ref disposables);
         }
 
-        private void BindDisplaySettings(ref DisposableBag disposables)
+        internal static void BindSlider(BaseSlider slider, ReactiveProperty<float> property, TMP_Text label,
+            float min, float max, string format, ref DisposableBag disposables)
         {
-            _brightnessSlider.BindTo(ViewModel.Brightness, _brightnessValue, "{0:P0}", ref disposables);
-
-            if (_gammaSlider != null)
-            {
-                _gammaSlider.minValue = 0.5f;
-                _gammaSlider.maxValue = 2f;
-                _gammaSlider.BindTo(ViewModel.Gamma, _gammaValue, "{0:F1}", ref disposables);
-            }
-
-            if (_uiScaleSlider != null)
-            {
-                _uiScaleSlider.minValue = 0.75f;
-                _uiScaleSlider.maxValue = 1.5f;
-                _uiScaleSlider.BindTo(ViewModel.UiScale, _uiScaleValue, "{0:P0}", ref disposables);
-            }
-
-            _colorblindModeToggle.BindTo(ViewModel.IsColorblindMode, ref disposables);
-
-            if (_colorblindTypeDropdown != null)
-                _colorblindTypeDropdown.BindToEnum(ViewModel.ColorblindType, ref disposables);
-        }
-
-        private void BindControlsSettings(ref DisposableBag disposables)
-        {
-            if (_mouseSensitivitySlider != null)
-            {
-                _mouseSensitivitySlider.minValue = 0.1f;
-                _mouseSensitivitySlider.maxValue = 10f;
-                _mouseSensitivitySlider.BindTo(ViewModel.MouseSensitivity, _mouseSensitivityValue, "{0:F1}", ref disposables);
-            }
-
-            _invertYAxisToggle.BindTo(ViewModel.InvertYAxis, ref disposables);
-        }
-
-        private void BindGameSettings(ref DisposableBag disposables)
-        {
-            if (_languageDropdown != null)
-                _languageDropdown.BindToEnum(ViewModel.Language, ref disposables);
-
-            _autoSaveToggle.BindTo(ViewModel.IsAutoSave, ref disposables);
-            _showTutorialsToggle.BindTo(ViewModel.ShowTutorials, ref disposables);
-            _screenShakeToggle.BindTo(ViewModel.ScreenShake, ref disposables);
-            _matureContentToggle.BindTo(ViewModel.MatureContent, ref disposables);
-        }
-
-        private void BindFooterButtons(ref DisposableBag disposables)
-        {
-            Bind(_applyButton, ViewModel.ApplyCommand, ref disposables);
-            Bind(_resetButton, ViewModel.ResetCommand, ref disposables);
-            Bind(_cancelButton, ViewModel.CancelCommand, ref disposables);
+            if (slider == null) return;
+            slider.minValue = min;
+            slider.maxValue = max;
+            slider.BindTo(property, label, format, ref disposables);
         }
     }
 }
