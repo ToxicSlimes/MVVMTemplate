@@ -19,7 +19,7 @@ namespace Core.Presentation.MVVM.Services
         private readonly IAssetProvider _assetProvider;
         private readonly IElementConfig _elementConfig;
 
-        private readonly Dictionary<Transform, List<IBindableElement>> _containerElements = new();
+        private readonly UIElementTracking _tracking = new();
 
         public UIElementService(Container container, IAssetProvider assetProvider, IElementConfig elementConfig)
         {
@@ -55,7 +55,7 @@ namespace Core.Presentation.MVVM.Services
 
             instance.Bind(data);
 
-            TrackElement(container, instance);
+            _tracking.TrackElement(container, instance);
 
             return instance;
         }
@@ -69,50 +69,16 @@ namespace Core.Presentation.MVVM.Services
             if (element is MonoBehaviour mb && mb != null)
             {
                 var container = mb.transform.parent;
-                UntrackElement(container, element);
+                _tracking.UntrackElement(container, element);
                 _assetProvider.ReleaseInstance(mb.gameObject);
             }
         }
 
-        public void ClearContainer(Transform container)
-        {
-            if (container == null) return;
-
-            if (_containerElements.TryGetValue(container, out var elements))
-            {
-                foreach (var element in elements.ToList())
-                {
-                    element?.Dispose();
-
-                    if (element is MonoBehaviour mb && mb != null)
-                    {
-                        _assetProvider.ReleaseInstance(mb.gameObject);
-                    }
-                }
-
-                elements.Clear();
-            }
-
-            for (int i = container.childCount - 1; i >= 0; i--)
-            {
-                var child = container.GetChild(i);
-                _assetProvider.ReleaseInstance(child.gameObject);
-            }
-        }
+        public void ClearContainer(Transform container) => _tracking.ClearContainer(container, _assetProvider);
 
         public IReadOnlyList<TElement> GetElementsInContainer<TElement, TData>(Transform container)
             where TElement : MonoBehaviour, IBindableElement<TData>
-            where TData : struct, IElementData
-        {
-            if (container == null) return Array.Empty<TElement>();
-
-            if (!_containerElements.TryGetValue(container, out var elements))
-            {
-                return Array.Empty<TElement>();
-            }
-
-            return elements.OfType<TElement>().ToList();
-        }
+            where TData : struct, IElementData => _tracking.GetElements<TElement>(container);
 
         public async UniTask ReconcileElementsAsync<TElement, TData>(
             Transform container,
@@ -183,25 +149,6 @@ namespace Core.Presentation.MVVM.Services
                 {
                     mb.transform.SetSiblingIndex(i);
                 }
-            }
-        }
-
-        private void TrackElement(Transform container, IBindableElement element)
-        {
-            if (!_containerElements.TryGetValue(container, out var list))
-            {
-                list = new List<IBindableElement>();
-                _containerElements[container] = list;
-            }
-            list.Add(element);
-        }
-
-        private void UntrackElement(Transform container, IBindableElement element)
-        {
-            if (container == null) return;
-            if (_containerElements.TryGetValue(container, out var list))
-            {
-                list.Remove(element);
             }
         }
     }

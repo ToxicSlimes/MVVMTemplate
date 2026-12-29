@@ -46,13 +46,13 @@ namespace Core.Presentation.UI.DragDrop
             if (eventData.button != PointerEventData.InputButton.Left) return;
             if (!CanDrag) return;
 
-            _rootCanvas = _dragCanvas != null ? _dragCanvas : GetRootCanvas();
+            _rootCanvas = _dragCanvas != null ? _dragCanvas : DragGhostPositioning.GetRootCanvas(this);
             if (_rootCanvas == null) return;
 
             _ghost = DragVisualFactory.CreateGhost(_rectTransform, _rootCanvas, _ghostAlpha);
             _ghostRect = _ghost.GetComponent<RectTransform>();
 
-            UpdateGhostPosition(eventData);
+            DragGhostPositioning.UpdateGhostPosition(_ghostRect, _rootCanvas, eventData);
             AnimateGhostAppear();
 
             _canvasGroup.alpha = _sourceAlpha;
@@ -64,7 +64,7 @@ namespace Core.Presentation.UI.DragDrop
         public void OnDrag(PointerEventData eventData)
         {
             if (_ghost == null) return;
-            UpdateGhostPosition(eventData);
+            DragGhostPositioning.UpdateGhostPosition(_ghostRect, _rootCanvas, eventData);
         }
 
         public void OnEndDrag(PointerEventData eventData)
@@ -97,23 +97,6 @@ namespace Core.Presentation.UI.DragDrop
         {
             if (!success && !_returnOnFail)
                 RestoreSource();
-        }
-
-        private void UpdateGhostPosition(PointerEventData eventData)
-        {
-            if (_rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay)
-            {
-                _ghostRect.position = (Vector3)eventData.position;
-            }
-            else
-            {
-                RectTransformUtility.ScreenPointToWorldPointInRectangle(
-                    _rootCanvas.GetComponent<RectTransform>(),
-                    eventData.position,
-                    eventData.pressEventCamera,
-                    out var worldPoint);
-                _ghostRect.position = worldPoint;
-            }
         }
 
         private void AnimateGhostAppear()
@@ -172,17 +155,6 @@ namespace Core.Presentation.UI.DragDrop
         {
             if (_activeMotion.IsActive())
                 _activeMotion.Cancel();
-        }
-
-        private Canvas GetRootCanvas()
-        {
-            var canvas = GetComponentInParent<Canvas>();
-            while (canvas != null && !canvas.isRootCanvas)
-            {
-                var parent = canvas.transform.parent;
-                canvas = parent != null ? parent.GetComponentInParent<Canvas>() : null;
-            }
-            return canvas;
         }
 
         private void OnDisable()

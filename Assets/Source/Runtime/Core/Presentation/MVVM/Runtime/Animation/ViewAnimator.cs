@@ -46,11 +46,11 @@ namespace Core.Presentation.MVVM.Animation
                     tasks.Add(handle.ToUniTask());
                 }
 
-                if (HasSlideFlag(transitionStyle))
+                if (ViewSlideMotion.HasSlideFlag(transitionStyle))
                 {
                     var useBounce = transitionStyle.HasFlag(ViewTransitionStyle.Bounce);
-                    var handle = showing ? AnimateSlideIn(component, transitionStyle, duration, useBounce)
-                        : AnimateSlideOut(component, transitionStyle, duration, useBounce);
+                    var handle = showing ? ViewSlideMotion.AnimateSlideIn(component, transitionStyle, duration, useBounce)
+                        : ViewSlideMotion.AnimateSlideOut(component, transitionStyle, duration, useBounce);
                     handles.Add(handle);
                     tasks.Add(handle.ToUniTask());
                 }
@@ -138,72 +138,6 @@ namespace Core.Presentation.MVVM.Animation
                 .WithEase(ease)
                 .WithOnComplete(() => transform.localScale = Vector3.one * to)
                 .Bind(s => transform.localScale = Vector3.one * s);
-        }
-
-        private static MotionHandle AnimateSlideIn(Component component, ViewTransitionStyle style, float duration, bool useBounce = false)
-        {
-            var rectTransform = component.GetComponent<RectTransform>();
-            if (rectTransform == null)
-                return default;
-
-            var startPosition = GetOffscreenPosition(rectTransform, style);
-            var endPosition = Vector2.zero;
-
-            rectTransform.anchoredPosition = startPosition;
-
-            var ease = useBounce ? Ease.OutBack : Ease.OutCubic;
-
-            return LMotion.Create(startPosition, endPosition, duration)
-                .WithScheduler(MotionScheduler.UpdateIgnoreTimeScale)
-                .WithEase(ease)
-                .WithOnComplete(() => rectTransform.anchoredPosition = endPosition)
-                .Bind(pos => rectTransform.anchoredPosition = pos);
-        }
-
-        private static MotionHandle AnimateSlideOut(Component component, ViewTransitionStyle style, float duration, bool useBounce = false)
-        {
-            var rectTransform = component.GetComponent<RectTransform>();
-            if (rectTransform == null)
-                return default;
-
-            var startPosition = rectTransform.anchoredPosition;
-            var endPosition = GetOffscreenPosition(rectTransform, style);
-
-            var ease = useBounce ? Ease.InBack : Ease.InCubic;
-
-            return LMotion.Create(startPosition, endPosition, duration)
-                .WithScheduler(MotionScheduler.UpdateIgnoreTimeScale)
-                .WithEase(ease)
-                .WithOnComplete(() => rectTransform.anchoredPosition = endPosition)
-                .Bind(pos => rectTransform.anchoredPosition = pos);
-        }
-
-        private static Vector2 GetOffscreenPosition(RectTransform rectTransform, ViewTransitionStyle style)
-        {
-            var offset = Vector2.zero;
-            var rect = rectTransform.rect;
-
-            if (style.HasFlag(ViewTransitionStyle.SlideUp))
-                offset.y -= rect.height + 100f;
-
-            if (style.HasFlag(ViewTransitionStyle.SlideDown))
-                offset.y += rect.height + 100f;
-
-            if (style.HasFlag(ViewTransitionStyle.SlideLeft))
-                offset.x += rect.width + 100f;
-
-            if (style.HasFlag(ViewTransitionStyle.SlideRight))
-                offset.x -= rect.width + 100f;
-
-            return offset;
-        }
-
-        private static bool HasSlideFlag(ViewTransitionStyle style)
-        {
-            return style.HasFlag(ViewTransitionStyle.SlideUp) ||
-                   style.HasFlag(ViewTransitionStyle.SlideDown) ||
-                   style.HasFlag(ViewTransitionStyle.SlideLeft) ||
-                   style.HasFlag(ViewTransitionStyle.SlideRight);
         }
     }
 }
