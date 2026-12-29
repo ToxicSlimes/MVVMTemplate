@@ -17,15 +17,7 @@ namespace Core.Application.Handlers.Views
         public async UniTask<IView> Handle(ShowPauseRequest request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            try
-            {
-                return await _views.ShowAsync<PauseViewModel>();
-            }
-            catch
-            {
-                await _views.HideViewAsync<PauseViewModel>();
-                throw;
-            }
+            return await _views.ShowAsync<PauseViewModel>();
         }
     }
 }

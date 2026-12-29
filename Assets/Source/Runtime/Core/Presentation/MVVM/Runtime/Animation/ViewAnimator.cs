@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Core.Abstractions.MVVM.Animation;
 using Core.Abstractions.MVVM.Views;
 using Cysharp.Threading.Tasks;
@@ -13,8 +14,15 @@ namespace Core.Presentation.MVVM.Animation
         private const float DefaultHideDuration = 0.2f;
 
         private readonly Dictionary<IView, List<MotionHandle>> _activeAnimations = new();
+        private readonly ConditionalWeakTable<IView, CanvasGroup> _pendingFadeRestore = new();
 
-        public async UniTask AnimateShowAsync(IView view, ViewTransitionStyle transitionStyle, float? duration = null)
+        public UniTask AnimateShowAsync(IView view, ViewTransitionStyle transitionStyle, float? duration = null) =>
+            AnimateAsync(view, transitionStyle, duration ?? DefaultShowDuration, showing: true);
+
+        public UniTask AnimateHideAsync(IView view, ViewTransitionStyle transitionStyle, float? duration = null) =>
+            AnimateAsync(view, transitionStyle, duration ?? DefaultHideDuration, showing: false);
+
+        private async UniTask AnimateAsync(IView view, ViewTransitionStyle transitionStyle, float duration, bool showing)
         {
             if (view is not Component component)
                 return;
@@ -22,7 +30,8 @@ namespace Core.Presentation.MVVM.Animation
             if (transitionStyle == ViewTransitionStyle.None)
                 return;
 
-            var animDuration = duration ?? DefaultShowDuration;
+            var from = showing ? 0f : 1f;
+            var to = showing ? 1f : 0f;
             var handles = new List<MotionHandle>();
             _activeAnimations[view] = handles;
 
@@ -32,7 +41,7 @@ namespace Core.Presentation.MVVM.Animation
 
                 if (transitionStyle.HasFlag(ViewTransitionStyle.Fade))
                 {
-                    var handle = AnimateFade(component, 0f, 1f, animDuration, Ease.OutQuad);
+                    var handle = AnimateFade(view, component, from, to, duration, showing ? Ease.OutQuad : Ease.InQuad);
                     handles.Add(handle);
                     tasks.Add(handle.ToUniTask());
                 }
@@ -40,77 +49,36 @@ namespace Core.Presentation.MVVM.Animation
                 if (HasSlideFlag(transitionStyle))
                 {
                     var useBounce = transitionStyle.HasFlag(ViewTransitionStyle.Bounce);
-                    var handle = AnimateSlideIn(component, transitionStyle, animDuration, useBounce);
+                    var handle = showing ? AnimateSlideIn(component, transitionStyle, duration, useBounce)
+                        : AnimateSlideOut(component, transitionStyle, duration, useBounce);
                     handles.Add(handle);
                     tasks.Add(handle.ToUniTask());
                 }
 
                 if (transitionStyle.HasFlag(ViewTransitionStyle.Scale))
                 {
-                    var handle = AnimateScale(component, 0f, 1f, animDuration, Ease.OutBack);
+                    var handle = AnimateScale(component, from, to, duration, showing ? Ease.OutBack : Ease.InCubic);
                     handles.Add(handle);
                     tasks.Add(handle.ToUniTask());
                 }
 
                 if (tasks.Count > 0)
                     await UniTask.WhenAll(tasks);
+                if (showing && transitionStyle.HasFlag(ViewTransitionStyle.Fade) && OwnsAnimations(view, handles))
+                    _pendingFadeRestore.Remove(view);
             }
             finally
             {
-                _activeAnimations.Remove(view);
+                if (OwnsAnimations(view, handles)) _activeAnimations.Remove(view);
             }
         }
 
-        public async UniTask AnimateHideAsync(IView view, ViewTransitionStyle transitionStyle, float? duration = null)
-        {
-            if (view is not Component component)
-                return;
-
-            if (transitionStyle == ViewTransitionStyle.None)
-                return;
-
-            var animDuration = duration ?? DefaultHideDuration;
-            var handles = new List<MotionHandle>();
-            _activeAnimations[view] = handles;
-
-            try
-            {
-                var tasks = new List<UniTask>();
-
-                if (transitionStyle.HasFlag(ViewTransitionStyle.Fade))
-                {
-                    var handle = AnimateFade(component, 1f, 0f, animDuration, Ease.InQuad);
-                    handles.Add(handle);
-                    tasks.Add(handle.ToUniTask());
-                }
-
-                if (HasSlideFlag(transitionStyle))
-                {
-                    var useBounce = transitionStyle.HasFlag(ViewTransitionStyle.Bounce);
-                    var handle = AnimateSlideOut(component, transitionStyle, animDuration, useBounce);
-                    handles.Add(handle);
-                    tasks.Add(handle.ToUniTask());
-                }
-
-                if (transitionStyle.HasFlag(ViewTransitionStyle.Scale))
-                {
-                    var handle = AnimateScale(component, 1f, 0f, animDuration, Ease.InCubic);
-                    handles.Add(handle);
-                    tasks.Add(handle.ToUniTask());
-                }
-
-                if (tasks.Count > 0)
-                    await UniTask.WhenAll(tasks);
-            }
-            finally
-            {
-                _activeAnimations.Remove(view);
-            }
-        }
+        private bool OwnsAnimations(IView view, List<MotionHandle> handles) =>
+            _activeAnimations.TryGetValue(view, out var current) && ReferenceEquals(current, handles);
 
         public void StopAnimation(IView view)
         {
-            if (view == null || !_activeAnimations.TryGetValue(view, out var handles))
+            if (view == null || !_activeAnimations.Remove(view, out var handles))
                 return;
 
             foreach (var handle in handles)
@@ -118,16 +86,30 @@ namespace Core.Presentation.MVVM.Animation
                 if (handle.IsActive())
                     handle.Cancel();
             }
-
-            _activeAnimations.Remove(view);
         }
 
-        private static MotionHandle AnimateFade(Component component, float from, float to, float duration, Ease ease)
+        internal void RestoreFade(IView view)
+        {
+            if (!_pendingFadeRestore.TryGetValue(view, out var group)) return;
+            _pendingFadeRestore.Remove(view);
+            if (group != null) SetFade(group, 1f);
+        }
+
+        private static void SetFade(CanvasGroup group, float alpha)
+        {
+            group.alpha = alpha;
+            group.interactable = alpha > 0.5f;
+            group.blocksRaycasts = alpha > 0.5f;
+        }
+
+        private MotionHandle AnimateFade(IView view, Component component, float from, float to, float duration, Ease ease)
         {
             var canvasGroup = component.GetComponent<CanvasGroup>();
             if (canvasGroup == null)
                 canvasGroup = component.gameObject.AddComponent<CanvasGroup>();
 
+            _pendingFadeRestore.Remove(view);
+            _pendingFadeRestore.Add(view, canvasGroup);
             canvasGroup.alpha = from;
             canvasGroup.interactable = false;
             canvasGroup.blocksRaycasts = to > 0.5f;
@@ -137,12 +119,7 @@ namespace Core.Presentation.MVVM.Animation
                 .WithEase(ease)
                 .WithOnComplete(() =>
                 {
-                    if (canvasGroup != null)
-                    {
-                        canvasGroup.alpha = to;
-                        canvasGroup.interactable = to > 0.5f;
-                        canvasGroup.blocksRaycasts = to > 0.5f;
-                    }
+                    if (canvasGroup != null) SetFade(canvasGroup, to);
                 })
                 .Bind(alpha =>
                 {
