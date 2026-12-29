@@ -4,7 +4,6 @@ namespace Core.Mediator.Registration
     using System.Collections.Generic;
     using Core.Mediator.Abstractions;
     using Core.Mediator.Handlers;
-    using Core.Mediator.Implementation;
     using Core.Mediator.Pipeline;
     using Core.Mediator.Publishing;
     using Reflex.Core;
@@ -130,97 +129,14 @@ namespace Core.Mediator.Registration
                 _postProcessorTypes);
 
             _containerBuilder.AddSingleton<IHandlerRegistry>(_ => registry);
-            RegisterNotificationPublisher();
-            RegisterMediator();
-            RegisterHandlers(_requestHandlers);
-            RegisterHandlers(_notificationHandlers);
-            RegisterHandlers(_streamHandlers);
-            RegisterTypes(_behaviorTypes, ServiceLifetime.Transient);
-            RegisterTypes(_preProcessorTypes, ServiceLifetime.Transient);
-            RegisterTypes(_postProcessorTypes, ServiceLifetime.Transient);
-        }
-
-        private void RegisterMediator()
-        {
-            _containerBuilder.AddSingleton<IMediator>(c =>
-                new Mediator(c, c.Resolve<INotificationPublisher>()));
-
-            _containerBuilder.AddSingleton<ISender>(c => c.Resolve<IMediator>());
-            _containerBuilder.AddSingleton<IPublisher>(c => c.Resolve<IMediator>());
-        }
-
-        private void RegisterNotificationPublisher()
-        {
-            _containerBuilder.AddSingleton(_notificationPublisherType, typeof(INotificationPublisher));
-        }
-
-        private void RegisterHandlers(IReadOnlyList<HandlerDescriptor> handlers)
-        {
-            foreach (var descriptor in handlers)
-            {
-                var lifetime = descriptor.Lifetime ?? _defaultLifetime;
-                var interfaceType = BuildHandlerInterfaceType(descriptor);
-                RegisterHandlerWithInterface(descriptor.HandlerType, interfaceType, lifetime);
-            }
-        }
-
-        private static Type BuildHandlerInterfaceType(HandlerDescriptor descriptor)
-        {
-            if (descriptor.ResponseType == null)
-            {
-                return typeof(INotificationHandler<>).MakeGenericType(descriptor.RequestType);
-            }
-
-            if (descriptor.HandlerType.GetInterfaces().Length > 0 &&
-                Array.Exists(descriptor.HandlerType.GetInterfaces(),
-                    i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IStreamRequestHandler<,>)))
-            {
-                return typeof(IStreamRequestHandler<,>).MakeGenericType(
-                    descriptor.RequestType,
-                    descriptor.ResponseType);
-            }
-
-            return typeof(IRequestHandler<,>).MakeGenericType(
-                descriptor.RequestType,
-                descriptor.ResponseType);
-        }
-
-        private void RegisterHandlerWithInterface(Type handlerType, Type interfaceType, ServiceLifetime lifetime)
-        {
-            switch (lifetime)
-            {
-                case ServiceLifetime.Singleton:
-                    _containerBuilder.AddSingleton(handlerType, interfaceType);
-                    break;
-                case ServiceLifetime.Scoped:
-                case ServiceLifetime.Transient:
-                default:
-                    _containerBuilder.AddTransient(handlerType, interfaceType);
-                    break;
-            }
-        }
-
-        private void RegisterTypes(IReadOnlyList<Type> types, ServiceLifetime lifetime)
-        {
-            foreach (var type in types)
-            {
-                RegisterByLifetime(type, lifetime);
-            }
-        }
-
-        private void RegisterByLifetime(Type type, ServiceLifetime lifetime)
-        {
-            switch (lifetime)
-            {
-                case ServiceLifetime.Singleton:
-                    _containerBuilder.AddSingleton(type);
-                    break;
-                case ServiceLifetime.Scoped:
-                case ServiceLifetime.Transient:
-                default:
-                    _containerBuilder.AddTransient(type);
-                    break;
-            }
+            var registration = new MediatorReflexRegistration(_containerBuilder, _defaultLifetime);
+            registration.RegisterMediator(_notificationPublisherType);
+            registration.RegisterHandlers(_requestHandlers);
+            registration.RegisterHandlers(_notificationHandlers);
+            registration.RegisterHandlers(_streamHandlers);
+            registration.RegisterTypes(_behaviorTypes, ServiceLifetime.Transient);
+            registration.RegisterTypes(_preProcessorTypes, ServiceLifetime.Transient);
+            registration.RegisterTypes(_postProcessorTypes, ServiceLifetime.Transient);
         }
     }
 }

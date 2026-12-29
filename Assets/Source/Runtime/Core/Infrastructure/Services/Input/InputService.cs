@@ -1,9 +1,7 @@
 ﻿using Core.Abstractions.Services.Input;
 using R3;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.UI;
 
 namespace Core.Infrastructure.Services.Input
 {
@@ -11,15 +9,7 @@ namespace Core.Infrastructure.Services.Input
     {
         private readonly InputSystem_Actions _actions;
         private bool _disposed;
-        private bool _uiModuleAdopted;
-
-        private readonly Subject<Unit> _onCancel = new();
-        private readonly Subject<Unit> _onSubmit = new();
-        private readonly Subject<Vector2> _onNavigate = new();
-        private readonly Subject<Vector2> _onPoint = new();
-        private readonly Subject<Unit> _onClick = new();
-        private readonly Subject<Unit> _onRightClick = new();
-        private readonly Subject<Vector2> _onScroll = new();
+        private readonly InputUIModule _uiModule = new();
 
         private readonly Subject<Vector2> _onMove = new();
         private readonly Subject<Vector2> _onLook = new();
@@ -31,13 +21,13 @@ namespace Core.Infrastructure.Services.Input
         private readonly Subject<Unit> _onNext = new();
         private readonly Subject<Unit> _onPrevious = new();
 
-        public Observable<Unit> OnCancel => _onCancel;
-        public Observable<Unit> OnSubmit => _onSubmit;
-        public Observable<Vector2> OnNavigate => _onNavigate;
-        public Observable<Vector2> OnPoint => _onPoint;
-        public Observable<Unit> OnClick => _onClick;
-        public Observable<Unit> OnRightClick => _onRightClick;
-        public Observable<Vector2> OnScroll => _onScroll;
+        public Observable<Unit> OnCancel => _uiModule.OnCancel;
+        public Observable<Unit> OnSubmit => _uiModule.OnSubmit;
+        public Observable<Vector2> OnNavigate => _uiModule.OnNavigate;
+        public Observable<Vector2> OnPoint => _uiModule.OnPoint;
+        public Observable<Unit> OnClick => _uiModule.OnClick;
+        public Observable<Unit> OnRightClick => _uiModule.OnRightClick;
+        public Observable<Vector2> OnScroll => _uiModule.OnScroll;
 
         public Observable<Vector2> OnMove => _onMove;
         public Observable<Vector2> OnLook => _onLook;
@@ -77,13 +67,7 @@ namespace Core.Infrastructure.Services.Input
 
         private void SubscribeToActions()
         {
-            _actions.UI.Cancel.performed += OnCancelPerformed;
-            _actions.UI.Submit.performed += OnSubmitPerformed;
-            _actions.UI.Navigate.performed += OnNavigatePerformed;
-            _actions.UI.Point.performed += OnPointPerformed;
-            _actions.UI.Click.performed += OnClickPerformed;
-            _actions.UI.RightClick.performed += OnRightClickPerformed;
-            _actions.UI.ScrollWheel.performed += OnScrollPerformed;
+            _uiModule.Subscribe(_actions.UI);
 
             _actions.Player.Move.performed += OnMovePerformed;
             _actions.Player.Move.canceled += OnMoveCanceled;
@@ -100,13 +84,7 @@ namespace Core.Infrastructure.Services.Input
 
         private void UnsubscribeFromActions()
         {
-            _actions.UI.Cancel.performed -= OnCancelPerformed;
-            _actions.UI.Submit.performed -= OnSubmitPerformed;
-            _actions.UI.Navigate.performed -= OnNavigatePerformed;
-            _actions.UI.Point.performed -= OnPointPerformed;
-            _actions.UI.Click.performed -= OnClickPerformed;
-            _actions.UI.RightClick.performed -= OnRightClickPerformed;
-            _actions.UI.ScrollWheel.performed -= OnScrollPerformed;
+            _uiModule.Unsubscribe(_actions.UI);
 
             _actions.Player.Move.performed -= OnMovePerformed;
             _actions.Player.Move.canceled -= OnMoveCanceled;
@@ -120,14 +98,6 @@ namespace Core.Infrastructure.Services.Input
             _actions.Player.Next.performed -= OnNextPerformed;
             _actions.Player.Previous.performed -= OnPreviousPerformed;
         }
-
-        private void OnCancelPerformed(InputAction.CallbackContext ctx) => _onCancel.OnNext(Unit.Default);
-        private void OnSubmitPerformed(InputAction.CallbackContext ctx) => _onSubmit.OnNext(Unit.Default);
-        private void OnNavigatePerformed(InputAction.CallbackContext ctx) => _onNavigate.OnNext(ctx.ReadValue<Vector2>());
-        private void OnPointPerformed(InputAction.CallbackContext ctx) => _onPoint.OnNext(ctx.ReadValue<Vector2>());
-        private void OnClickPerformed(InputAction.CallbackContext ctx) => _onClick.OnNext(Unit.Default);
-        private void OnRightClickPerformed(InputAction.CallbackContext ctx) => _onRightClick.OnNext(Unit.Default);
-        private void OnScrollPerformed(InputAction.CallbackContext ctx) => _onScroll.OnNext(ctx.ReadValue<Vector2>());
 
         private void OnMovePerformed(InputAction.CallbackContext ctx) => _onMove.OnNext(ctx.ReadValue<Vector2>());
         private void OnMoveCanceled(InputAction.CallbackContext ctx) => _onMove.OnNext(Vector2.zero);
@@ -159,13 +129,13 @@ namespace Core.Infrastructure.Services.Input
         public void EnableUIActions()
         {
             _actions.UI.Enable();
-            SetUIModuleEnabled(true);
+            _uiModule.SetEnabled(_actions, true);
             SetCursorLocked(false);
         }
 
         public void DisableUIActions()
         {
-            SetUIModuleEnabled(false);
+            _uiModule.SetEnabled(_actions, false);
             _actions.UI.Disable();
         }
 
@@ -186,63 +156,6 @@ namespace Core.Infrastructure.Services.Input
             Cursor.visible = !isLocked;
         }
 
-        /// <summary>
-        /// Приводит модуль ввода EventSystem к общему с сервисом ассету действий и открывает
-        /// либо закрывает ему доступ к вводу.
-        /// </summary>
-        /// <remarks>
-        /// По умолчанию модуль ссылается на пакетный <c>DefaultInputActions</c> — отдельный
-        /// экземпляр, из-за чего в игре жили две независимые копии действий: выключение карты
-        /// здесь до модуля не доходило, а WASD продолжал двигать выделение по кнопкам экрана.
-        /// Отдаём модулю наш ассет — ссылки он перевяжет сам, сопоставив имена карты и действий,
-        /// а они совпадают со всеми десятью, которые он ищет.
-        /// Гасим при этом сам модуль, а не карту: включением и выключением своих действий он
-        /// распоряжается сам, со счётчиком ссылок, и вмешательство извне этот учёт ломает.
-        /// EventSystem создаётся позже сервиса, поэтому привязка ленивая.
-        /// </remarks>
-        private void SetUIModuleEnabled(bool isEnabled)
-        {
-            var eventSystem = EventSystem.current;
-
-            if (eventSystem == null)
-            {
-                return;
-            }
-
-            var module = eventSystem.currentInputModule as InputSystemUIInputModule;
-
-            if (module == null)
-            {
-                return;
-            }
-
-            AdoptUIModule(module);
-            module.enabled = isEnabled;
-        }
-
-        /// <summary>
-        /// Смена ассета действия заново не включает, поэтому работающий модуль передёргиваем:
-        /// его собственные OnDisable и OnEnable сделают это правильно.
-        /// </summary>
-        private void AdoptUIModule(InputSystemUIInputModule module)
-        {
-            if (_uiModuleAdopted)
-            {
-                return;
-            }
-
-            _uiModuleAdopted = true;
-            module.actionsAsset = _actions.asset;
-
-            if (!module.enabled)
-            {
-                return;
-            }
-
-            module.enabled = false;
-            module.enabled = true;
-        }
-
         public void Dispose()
         {
             if (_disposed) return;
@@ -250,13 +163,7 @@ namespace Core.Infrastructure.Services.Input
 
             UnsubscribeFromActions();
 
-            _onCancel.Dispose();
-            _onSubmit.Dispose();
-            _onNavigate.Dispose();
-            _onPoint.Dispose();
-            _onClick.Dispose();
-            _onRightClick.Dispose();
-            _onScroll.Dispose();
+            _uiModule.DisposeSubjects();
 
             _onMove.Dispose();
             _onLook.Dispose();
