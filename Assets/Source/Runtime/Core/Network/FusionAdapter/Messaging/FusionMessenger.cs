@@ -20,7 +20,7 @@ namespace Core.Network.FusionAdapter.Messaging
     /// </summary>
     public sealed class FusionMessenger : FusionCallbacksBase, INetworkMessenger, IDisposable
     {
-        private const int ChannelMagic = 0x46534D47;
+        private readonly FusionMessageRouter _router;
 
         private readonly INetworkRunnerAccessor _accessor;
         private readonly ILogger _logger;
@@ -31,6 +31,7 @@ namespace Core.Network.FusionAdapter.Messaging
         {
             _accessor = accessor;
             _logger = logger;
+            _router = new FusionMessageRouter(logger, IsCurrent, Dispatch);
             _accessor.RegisterCallbacks(this);
         }
 
@@ -43,15 +44,15 @@ namespace Core.Network.FusionAdapter.Messaging
             switch (target.Kind)
             {
                 case NetworkTargetKind.StateAuthority:
-                    SendToStateAuthority(runner, typeId, payload);
+                    _router.SendToStateAuthority(runner, typeId, payload);
                     break;
 
                 case NetworkTargetKind.Player:
-                    SendToPlayer(runner, typeId, target.Player, payload);
+                    _router.SendToPlayer(runner, typeId, target.Player, payload);
                     break;
 
                 default:
-                    SendToAll(runner, typeId, payload);
+                    _router.SendToAll(runner, typeId, payload);
                     break;
             }
         }
@@ -84,10 +85,10 @@ namespace Core.Network.FusionAdapter.Messaging
 
         protected override void OnReliableDataReceived(NetworkRunner runner, PlayerRef player, ReliableKey key, ReadOnlySpan<byte> data)
         {
-            if (!IsCurrent(runner)) return;
+            if (!IsCurrent(runner) || runner.GameMode == GameMode.Shared) return;
             key.GetInts(out var magic, out var typeId, out var routeCode, out var routeArg);
 
-            if (magic != ChannelMagic)
+            if (magic != FusionMessageRouter.ChannelMagic)
             {
                 return;
             }
@@ -97,111 +98,27 @@ namespace Core.Network.FusionAdapter.Messaging
             switch ((NetworkMessageRoute)routeCode)
             {
                 case NetworkMessageRoute.RelayToAll:
-                    RelayToAll(runner, typeId, player, payload);
+                    _router.RelayToAll(runner, typeId, player, payload);
                     Dispatch(runner, typeId, player.ToCore(), payload);
                     break;
 
                 case NetworkMessageRoute.RelayToPlayer:
-                    RelayToPlayer(runner, typeId, PlayerRef.FromEncoded(routeArg), payload, player);
+                    _router.RelayToPlayer(runner, typeId, PlayerRef.FromEncoded(routeArg), payload, player);
                     break;
 
                 default:
-                    Dispatch(runner, typeId, ResolveOrigin(runner, player, routeArg).ToCore(), payload);
+                    Dispatch(runner, typeId, FusionMessageRouter.ResolveOrigin(runner, player, routeArg).ToCore(), payload);
                     break;
             }
         }
 
-        private void SendToAll(NetworkRunner runner, int typeId, byte[] payload)
+        internal void ReceiveShared(NetworkRunner runner, PlayerRef source, bool authorityOnly, int typeId, byte[] payload)
         {
-            if (CanReachPeersDirectly(runner))
-            {
-                BroadcastToPeers(runner, typeId, PlayerRef.None, payload, runner.LocalPlayer);
-            }
-            else
-            {
-                runner.SendReliableDataToServer(BuildKey(typeId, NetworkMessageRoute.RelayToAll), payload);
-            }
+            if (!IsCurrent(runner) || runner.GameMode != GameMode.Shared ||
+                !source.IsRealPlayer || source == runner.LocalPlayer || !runner.IsPlayerValid(source) ||
+                (authorityOnly && !runner.IsSharedModeMasterClient)) return;
 
-            if (IsCurrent(runner)) Dispatch(runner, typeId, runner.LocalPlayer.ToCore(), payload);
-        }
-
-        private void SendToPlayer(NetworkRunner runner, int typeId, NetworkPlayerId targetPlayer, byte[] payload)
-        {
-            var target = targetPlayer.ToFusion();
-
-            if (target == runner.LocalPlayer)
-            {
-                Dispatch(runner, typeId, runner.LocalPlayer.ToCore(), payload);
-                return;
-            }
-
-            if (CanReachPeersDirectly(runner))
-            {
-                runner.SendReliableDataToPlayer(target, BuildDirectKey(typeId, runner.LocalPlayer), payload);
-                return;
-            }
-
-            runner.SendReliableDataToServer(
-                BuildKey(typeId, NetworkMessageRoute.RelayToPlayer, target.RawEncoded),
-                payload);
-        }
-
-        private void SendToStateAuthority(NetworkRunner runner, int typeId, byte[] payload)
-        {
-            if (runner.IsServer || runner.IsSharedModeMasterClient)
-            {
-                Dispatch(runner, typeId, runner.LocalPlayer.ToCore(), payload);
-                return;
-            }
-
-            if (runner.GameMode == GameMode.Shared)
-            {
-                runner.SendReliableDataToPlayer(
-                    PlayerRef.InternalMasterClientIdentifier,
-                    BuildDirectKey(typeId, runner.LocalPlayer),
-                    payload);
-                return;
-            }
-
-            runner.SendReliableDataToServer(BuildDirectKey(typeId, runner.LocalPlayer), payload);
-        }
-
-        private void RelayToAll(NetworkRunner runner, int typeId, PlayerRef origin, byte[] payload)
-        {
-            if (!CanReachPeersDirectly(runner))
-            {
-                _logger.Warn("[Network] Ретрансляция запрошена у пира без прав рассылки, сообщение отброшено");
-                return;
-            }
-
-            BroadcastToPeers(runner, typeId, origin, payload, origin);
-        }
-
-        private void RelayToPlayer(NetworkRunner runner, int typeId, PlayerRef target, byte[] payload, PlayerRef origin)
-        {
-            if (target == runner.LocalPlayer)
-            {
-                Dispatch(runner, typeId, origin.ToCore(), payload);
-                return;
-            }
-
-            runner.SendReliableDataToPlayer(target, BuildDirectKey(typeId, origin), payload);
-        }
-
-        private void BroadcastToPeers(NetworkRunner runner, int typeId, PlayerRef excluded, byte[] payload, PlayerRef origin)
-        {
-            var key = BuildDirectKey(typeId, origin);
-
-            foreach (var player in runner.ActivePlayers)
-            {
-                if (!IsCurrent(runner)) return;
-                if (player == runner.LocalPlayer || player == excluded)
-                {
-                    continue;
-                }
-
-                runner.SendReliableDataToPlayer(player, key, payload);
-            }
+            Dispatch(runner, typeId, source.ToCore(), payload);
         }
 
         private void Dispatch(NetworkRunner runner, int typeId, NetworkPlayerId sender, byte[] payload)
@@ -231,33 +148,6 @@ namespace Core.Network.FusionAdapter.Messaging
         private bool IsCurrent(NetworkRunner runner) =>
             runner != null && ReferenceEquals(runner, _accessor.Runner) && _accessor.IsRunning;
 
-        private static bool CanReachPeersDirectly(NetworkRunner runner) =>
-            runner.GameMode == GameMode.Shared || runner.IsServer;
-
-        private static ReliableKey BuildKey(int typeId, NetworkMessageRoute route, int routeArg = 0) =>
-            ReliableKey.FromInts(ChannelMagic, typeId, (int)route, routeArg);
-
-        /// <summary>
-        /// В прямом сообщении routeArg несёт исходного отправителя: после ретрансляции
-        /// транспортным отправителем становится сервер, и без этого подписчик увидел бы его.
-        /// </summary>
-        private static ReliableKey BuildDirectKey(int typeId, PlayerRef origin) =>
-            BuildKey(typeId, NetworkMessageRoute.Direct, origin.RawEncoded);
-
-        private static PlayerRef ResolveOrigin(
-            NetworkRunner runner,
-            PlayerRef transportSender,
-            int routeArg)
-        {
-            // On the authority, the Fusion transport identity is authoritative.
-            // routeArg is only trusted by clients receiving a message relayed by authority.
-            if (runner.IsServer || runner.IsSharedModeMasterClient)
-                return transportSender;
-
-            return runner.GameMode == GameMode.Client || routeArg != 0
-                ? PlayerRef.FromEncoded(routeArg)
-                : transportSender;
-        }
 
         private NetworkRunner RequireRunner()
         {

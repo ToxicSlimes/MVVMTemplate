@@ -7,6 +7,7 @@ using Core.Network.Abstractions.Services;
 using Core.Network.Abstractions.Types;
 using Core.Network.FusionAdapter.Callbacks;
 using Core.Network.FusionAdapter.Mapping;
+using Core.Network.FusionAdapter.Messaging;
 using Core.Network.FusionAdapter.Spawning;
 using Cysharp.Threading.Tasks;
 using Fusion;
@@ -189,7 +190,7 @@ namespace Core.Network.FusionAdapter.Runner
                     NetworkRunner origin;
                     try
                     {
-                        _owner._lifecycle.CreateRunnerObject();
+                        _owner._lifecycle.CreateRunnerObject(request.Mode);
                         origin = _owner._runner;
                         var args = BuildStartGameArgs(request, cancellationToken);
                         _owner._acceptConnection = request.AcceptConnection;
@@ -430,7 +431,7 @@ namespace Core.Network.FusionAdapter.Runner
             /// на <c>OnInput</c> происходит в конструкторе источника. Без обращения источник
             /// не рождается, Fusion шлёт пустой ввод, и игрок стоит на месте.
             /// </summary>
-            public void CreateRunnerObject()
+            public void CreateRunnerObject(NetworkMode mode)
             {
                 _owner._runnerObject = new GameObject(RunnerObjectName);
                 UnityEngine.Object.DontDestroyOnLoad(_owner._runnerObject);
@@ -446,6 +447,9 @@ namespace Core.Network.FusionAdapter.Runner
                 _owner._objectProvider.SetContainer(_owner._container);
 
                 _owner._container.Resolve<INetworkInputSource>();
+                if (mode == NetworkMode.Shared)
+                    _owner._runnerObject.AddComponent<SharedMessageRpc>()
+                        .Bind((FusionMessenger)_owner._container.Resolve<INetworkMessenger>());
 
                 var generation = _owner.SessionGeneration;
                 _owner._runnerObject.AddComponent<NetworkTickRelay>().Bind(_owner._container.Resolve<NetworkTickSource>(),

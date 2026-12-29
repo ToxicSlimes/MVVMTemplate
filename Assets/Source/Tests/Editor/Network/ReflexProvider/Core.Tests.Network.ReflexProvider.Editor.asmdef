@@ -1,9 +1,9 @@
 {
   "name": "Core.Tests.Network.ReflexProvider.Editor",
-  "references": ["Core.Network.Abstractions", "Core.Network.FusionAdapter", "Fusion.Unity", "Reflex"],
+  "references": ["Core.Abstractions", "Core.Network.Abstractions", "Core.Network.FusionAdapter", "Fusion.Unity", "Reflex", "UniTask"],
   "includePlatforms": ["Editor"],
   "overrideReferences": true,
-  "precompiledReferences": ["Fusion.Runtime.dll"],
+  "precompiledReferences": ["Fusion.Runtime.dll", "Fusion.Sockets.dll"],
   "autoReferenced": false,
   "defineConstraints": ["UNITY_INCLUDE_TESTS"],
   "optionalUnityReferences": ["TestAssemblies"]
