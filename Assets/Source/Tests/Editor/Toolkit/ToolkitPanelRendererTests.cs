@@ -138,14 +138,17 @@ namespace Core.Tests.Toolkit
                 gameObject.SetActive(false);
                 var renderer = gameObject.AddComponent<PanelRenderer>();
                 renderer.panelSettings = settings;
-                renderer.visualTreeAsset = UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
-                    "Packages/com.toxicslimes.mvvm-template/UI/Toolkit/MainMenu/MainMenuScreen.uxml");
+                var layoutPath = UnityEditor.AssetDatabase.GUIDToAssetPath("f01939e9e56eb59459eab3d1f6630ac8");
+                renderer.visualTreeAsset = UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(layoutPath);
                 Assert.That(renderer.visualTreeAsset, Is.Not.Null);
                 var view = gameObject.AddComponent<TestView>();
                 view.BindTo(new TestModel());
-                for (var i = 0; i < 10 && view.BoundRoot == null; i++)
+                VisualElement rendererRoot = null;
+                renderer.RegisterUIReloadCallback((_, root, _) => rendererRoot = root);
+                for (var i = 0; i < 10 && (view.BoundRoot == null || rendererRoot == null); i++)
                     yield return null;
                 Assert.That(view.BoundRoot, Is.Not.Null, "PanelRenderer root must be bound");
+                Assert.That(view.BoundRoot, Is.SameAs(rendererRoot));
             }
             finally
             {

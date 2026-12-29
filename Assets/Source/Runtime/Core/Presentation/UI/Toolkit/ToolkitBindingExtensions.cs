@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Core.Abstractions.Services;
 using Core.Domain.Enums;
 using R3;
@@ -64,46 +63,13 @@ namespace Core.UI.Toolkit.Binding
         }
 
         public static void BindTo(this TextField field, ReactiveProperty<string> property, ref DisposableBag bag)
-        {
-            if (field == null || property == null) return;
-
-            field.SetValueWithoutNotify(property.Value ?? string.Empty);
-
-            void OnChanged(ChangeEvent<string> evt) => property.Value = evt.newValue;
-            field.RegisterValueChangedCallback(OnChanged);
-            bag.Add(Disposable.Create(() => field.UnregisterValueChangedCallback(OnChanged)));
-
-            property.Subscribe(field, static (value, target) => target.SetValueWithoutNotify(value ?? string.Empty))
-                .AddTo(ref bag);
-        }
+            => ToolkitFieldBindings.BindValue(field, property, static value => value ?? string.Empty, ref bag);
 
         public static void BindTo(this Toggle toggle, ReactiveProperty<bool> property, ref DisposableBag bag)
-        {
-            if (toggle == null || property == null) return;
-
-            toggle.SetValueWithoutNotify(property.Value);
-
-            void OnChanged(ChangeEvent<bool> evt) => property.Value = evt.newValue;
-            toggle.RegisterValueChangedCallback(OnChanged);
-            bag.Add(Disposable.Create(() => toggle.UnregisterValueChangedCallback(OnChanged)));
-
-            property.Subscribe(toggle, static (value, target) => target.SetValueWithoutNotify(value))
-                .AddTo(ref bag);
-        }
+            => ToolkitFieldBindings.BindValue(toggle, property, static value => value, ref bag);
 
         public static void BindTo(this Slider slider, ReactiveProperty<float> property, ref DisposableBag bag)
-        {
-            if (slider == null || property == null) return;
-
-            slider.SetValueWithoutNotify(property.Value);
-
-            void OnChanged(ChangeEvent<float> evt) => property.Value = evt.newValue;
-            slider.RegisterValueChangedCallback(OnChanged);
-            bag.Add(Disposable.Create(() => slider.UnregisterValueChangedCallback(OnChanged)));
-
-            property.Subscribe(slider, static (value, target) => target.SetValueWithoutNotify(value))
-                .AddTo(ref bag);
-        }
+            => ToolkitFieldBindings.BindValue(slider, property, static value => value, ref bag);
 
         public static void BindTo(
             this Slider slider,
@@ -121,49 +87,11 @@ namespace Core.UI.Toolkit.Binding
         }
 
         public static void BindTo(this DropdownField dropdown, ReactiveProperty<int> property, ref DisposableBag bag)
-        {
-            if (dropdown == null || property == null) return;
-
-            dropdown.index = property.Value;
-
-            void OnChanged(ChangeEvent<string> evt)
-            {
-                var index = dropdown.choices.IndexOf(evt.newValue);
-                if (index >= 0)
-                    property.Value = index;
-            }
-
-            dropdown.RegisterValueChangedCallback(OnChanged);
-            bag.Add(Disposable.Create(() => dropdown.UnregisterValueChangedCallback(OnChanged)));
-
-            property.Subscribe(dropdown, static (value, target) =>
-            {
-                if (value >= 0 && value < target.choices.Count)
-                    target.index = value;
-            }).AddTo(ref bag);
-        }
+            => ToolkitFieldBindings.BindIndex(dropdown, property, ref bag);
 
         public static void BindToEnum<TEnum>(this DropdownField dropdown, ReactiveProperty<TEnum> property, ref DisposableBag bag)
             where TEnum : struct, Enum
-        {
-            if (dropdown == null || property == null) return;
-
-            dropdown.choices = new List<string>(Enum.GetNames(typeof(TEnum)));
-            dropdown.index = Convert.ToInt32(property.Value);
-
-            void OnChanged(ChangeEvent<string> evt)
-            {
-                var index = dropdown.choices.IndexOf(evt.newValue);
-                if (index >= 0 && Enum.IsDefined(typeof(TEnum), index))
-                    property.Value = (TEnum)Enum.ToObject(typeof(TEnum), index);
-            }
-
-            dropdown.RegisterValueChangedCallback(OnChanged);
-            bag.Add(Disposable.Create(() => dropdown.UnregisterValueChangedCallback(OnChanged)));
-
-            property.Subscribe(dropdown, static (value, target) => target.index = Convert.ToInt32(value))
-                .AddTo(ref bag);
-        }
+            => ToolkitFieldBindings.BindEnum(dropdown, property, ref bag);
 
         public static void BindFill(this VisualElement fill, ReadOnlyReactiveProperty<float> property, ref DisposableBag bag)
         {
@@ -185,10 +113,7 @@ namespace Core.UI.Toolkit.Binding
 
             void Refresh() => label.text = localization.Localize(table, key);
 
-            Refresh();
-            Action<GameLanguage> onLanguageChanged = _ => Refresh();
-            localization.LanguageChanged += onLanguageChanged;
-            bag.Add(Disposable.Create(() => localization.LanguageChanged -= onLanguageChanged));
+            BindLanguageChanges(localization, Refresh, ref bag);
         }
 
         public static void BindLocalized(
@@ -209,10 +134,7 @@ namespace Core.UI.Toolkit.Binding
                     : localization.Localize(table, key, args);
             }
 
-            Refresh();
-            Action<GameLanguage> onLanguageChanged = _ => Refresh();
-            localization.LanguageChanged += onLanguageChanged;
-            bag.Add(Disposable.Create(() => localization.LanguageChanged -= onLanguageChanged));
+            BindLanguageChanges(localization, Refresh, ref bag);
         }
 
         public static void BindLocalized(
@@ -226,10 +148,7 @@ namespace Core.UI.Toolkit.Binding
 
             void Refresh() => button.text = localization.Localize(table, key);
 
-            Refresh();
-            Action<GameLanguage> onLanguageChanged = _ => Refresh();
-            localization.LanguageChanged += onLanguageChanged;
-            bag.Add(Disposable.Create(() => localization.LanguageChanged -= onLanguageChanged));
+            BindLanguageChanges(localization, Refresh, ref bag);
         }
 
         public static void BindLocalizedLabel(
@@ -243,10 +162,7 @@ namespace Core.UI.Toolkit.Binding
 
             void Refresh() => slider.label = localization.Localize(table, key);
 
-            Refresh();
-            Action<GameLanguage> onLanguageChanged = _ => Refresh();
-            localization.LanguageChanged += onLanguageChanged;
-            bag.Add(Disposable.Create(() => localization.LanguageChanged -= onLanguageChanged));
+            BindLanguageChanges(localization, Refresh, ref bag);
         }
 
         public static void BindLocalizedLabel(
@@ -260,8 +176,13 @@ namespace Core.UI.Toolkit.Binding
 
             void Refresh() => dropdown.label = localization.Localize(table, key);
 
-            Refresh();
-            Action<GameLanguage> onLanguageChanged = _ => Refresh();
+            BindLanguageChanges(localization, Refresh, ref bag);
+        }
+
+        private static void BindLanguageChanges(ILocalizationService localization, Action refresh, ref DisposableBag bag)
+        {
+            refresh();
+            Action<GameLanguage> onLanguageChanged = _ => refresh();
             localization.LanguageChanged += onLanguageChanged;
             bag.Add(Disposable.Create(() => localization.LanguageChanged -= onLanguageChanged));
         }

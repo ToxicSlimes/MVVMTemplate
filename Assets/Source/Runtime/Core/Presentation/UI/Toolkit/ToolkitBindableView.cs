@@ -14,9 +14,7 @@ namespace Core.UI.Toolkit
         [SerializeField] private UIDocument _uiDocument;
 #if UNITY_6000_5_OR_NEWER
         [SerializeField] private PanelRenderer _panelRenderer;
-        private bool _rendererRegistered;
-        private int _rendererVersion;
-        private bool _hasRendererVersion;
+        private ToolkitRendererBinding _rendererBinding;
 #endif
         [SerializeField] private VisualTreeAsset _layout;
         [SerializeField] private StyleSheet[] _styleSheets;
@@ -28,12 +26,13 @@ namespace Core.UI.Toolkit
         private bool _destroyed;
         private int _visibilityOperation;
         private int _bindingGeneration;
+        private VisualElement _root;
 
         public TViewModel ViewModel => _viewModel.Value;
         IViewModel IView.ViewModel => _viewModel.Value;
         public bool IsVisible { get; protected set; }
         public virtual bool IsPersistent => _isPersistent;
-        protected VisualElement Root { get; private set; }
+        protected VisualElement Root => _root;
         protected UIDocument Document => _uiDocument;
 
         protected bool IsQuitting { get; private set; }
@@ -57,10 +56,7 @@ namespace Core.UI.Toolkit
             ++_visibilityOperation;
             ReleaseBindings();
 #if UNITY_6000_5_OR_NEWER
-            if (_rendererRegistered && _panelRenderer != null)
-                _panelRenderer.UnregisterUIReloadCallback(OnRendererReload);
-            _rendererRegistered = false;
-            _hasRendererVersion = false;
+            _rendererBinding.Unregister(_panelRenderer, OnRendererReload);
             if (_uiDocument == null && _panelRenderer != null)
                 SetRoot(null);
 #endif
@@ -73,15 +69,13 @@ namespace Core.UI.Toolkit
             var generation = ++_bindingGeneration;
             ReleaseBindings();
             _viewModel.Value = viewModel;
-            EnsureVisualTreeReady();
+            EnsureRoot(activate: true);
             BindCurrent();
             return new BindingHandle(this, generation);
         }
 
         public Observable<TViewModel> ObserveViewModel(bool includeCurrent = true)
-        {
-            return includeCurrent ? _viewModel : _viewModel.Skip(1);
-        }
+            => includeCurrent ? _viewModel : _viewModel.Skip(1);
 
         protected abstract void OnBind(ref DisposableBag disposables);
 
@@ -117,12 +111,8 @@ namespace Core.UI.Toolkit
         {
             var operation = ++_visibilityOperation;
             gameObject.SetActive(true);
-            EnsureVisualTreeReady();
-            if (Root != null)
-            {
-                Root.style.display = DisplayStyle.Flex;
-                Root.style.opacity = 1f;
-            }
+            EnsureRoot(activate: true);
+            ToolkitRootStyles.SetVisibility(Root, true);
 
             BindCurrent();
 
@@ -144,11 +134,7 @@ namespace Core.UI.Toolkit
             await OnAfterHide();
             if (_destroyed || operation != _visibilityOperation) return;
 
-            if (Root != null)
-            {
-                Root.style.display = DisplayStyle.None;
-                Root.style.opacity = 0f;
-            }
+            ToolkitRootStyles.SetVisibility(Root, false);
 
             IsVisible = false;
             gameObject.SetActive(false);
@@ -162,10 +148,7 @@ namespace Core.UI.Toolkit
         protected virtual UniTask PlayShowAnimation() => UniTask.CompletedTask;
         protected virtual UniTask PlayHideAnimation() => UniTask.CompletedTask;
 
-        protected virtual void OnDestroy()
-        {
-            Dispose();
-        }
+        protected virtual void OnDestroy() => Dispose();
 
         public void Dispose()
         {
@@ -174,69 +157,32 @@ namespace Core.UI.Toolkit
             ++_visibilityOperation;
             Unbind();
 #if UNITY_6000_5_OR_NEWER
-            if (_rendererRegistered && _panelRenderer != null)
-                _panelRenderer.UnregisterUIReloadCallback(OnRendererReload);
-            _rendererRegistered = false;
-            _hasRendererVersion = false;
+            _rendererBinding.Unregister(_panelRenderer, OnRendererReload);
 #endif
             SetRoot(null);
             _viewModel.Dispose();
         }
 
-        private void EnsureVisualTreeReady()
+        private void EnsureRoot(bool activate = false)
         {
-            if (!gameObject.activeSelf)
+            if (activate && !gameObject.activeSelf)
                 gameObject.SetActive(true);
 
-            EnsureRoot();
-        }
-
-        private void EnsureRoot()
-        {
             if (_destroyed)
                 return;
-            if (_uiDocument == null)
-                _uiDocument = GetComponent<UIDocument>();
-
+            if (ToolkitRootStyles.TryPrepareDocument(this, ref _uiDocument, _layout, out var root))
+                SetRoot(root);
 #if UNITY_6000_5_OR_NEWER
-            if (_uiDocument == null)
-            {
-                if (_panelRenderer == null)
-                    _panelRenderer = GetComponent<PanelRenderer>();
-                if (_panelRenderer == null || !isActiveAndEnabled)
-                    return;
-                ToolkitPanelSettingsBootstrap.Apply(_panelRenderer);
-                if (_layout != null && _panelRenderer.visualTreeAsset != _layout)
-                    _panelRenderer.visualTreeAsset = _layout;
-                if (!_rendererRegistered)
-                {
-                    _rendererRegistered = true;
-                    _panelRenderer.RegisterUIReloadCallback(OnRendererReload);
-                }
-                return;
-            }
+            else
+                _rendererBinding.EnsureRegistered(this, ref _panelRenderer, _layout, OnRendererReload);
 #endif
-
-            if (_uiDocument == null)
-                return;
-
-            ToolkitPanelSettingsBootstrap.Apply(_uiDocument);
-
-            if (_layout != null && _uiDocument.visualTreeAsset != _layout)
-                _uiDocument.visualTreeAsset = _layout;
-
-            SetRoot(_uiDocument.rootVisualElement);
         }
 
 #if UNITY_6000_5_OR_NEWER
         private void OnRendererReload(PanelRenderer renderer, VisualElement root, int version)
         {
-            if (_destroyed || !_rendererRegistered || renderer != _panelRenderer)
+            if (_destroyed || !_rendererBinding.AcceptReload(_panelRenderer, renderer, Root, root, version))
                 return;
-            if (_hasRendererVersion && version == _rendererVersion && ReferenceEquals(root, Root))
-                return;
-            _hasRendererVersion = true;
-            _rendererVersion = version;
             ReleaseBindings();
             SetRoot(root);
             BindCurrent();
@@ -245,30 +191,15 @@ namespace Core.UI.Toolkit
 
         private void SetRoot(VisualElement root)
         {
-            if (!ReferenceEquals(Root, root))
-            {
-                Root?.UnregisterCallback<AttachToPanelEvent>(OnRootAttachedToPanel);
-                ReleaseBindings();
-                Root = root;
-            }
-            if (Root == null)
-                return;
-
+            ToolkitRootStyles.Replace(ref _root, root, ReleaseBindings);
 #if UNITY_6000_5_OR_NEWER
-            if ((_uiDocument != null || _panelRenderer == null) && Root.childCount == 0 && _layout != null)
+            var layout = _uiDocument != null || _panelRenderer == null ? _layout : null;
 #else
-            if (Root.childCount == 0 && _layout != null)
+            var layout = _layout;
 #endif
-                _layout.CloneTree(Root);
-
-            Root.style.flexGrow = 1f;
-            ApplyStyleSheets();
-            EnsureDropdownPopupStyles(Root);
+            ToolkitRootStyles.Apply(ref _root, layout, _styleSheets);
             if (IsVisible)
-            {
-                Root.style.display = DisplayStyle.Flex;
-                Root.style.opacity = 1f;
-            }
+                ToolkitRootStyles.SetVisibility(Root, true);
         }
 
         private void ReleaseBindings()
@@ -284,40 +215,6 @@ namespace Core.UI.Toolkit
                 return;
             _bound = true;
             OnBind(ref _disposables);
-        }
-
-        private static void EnsureDropdownPopupStyles(VisualElement root)
-        {
-            if (root == null)
-                return;
-
-            if (root.panel?.visualTree != null)
-            {
-                ToolkitDropdownPopupStyles.EnsureApplied(root.panel.visualTree);
-                return;
-            }
-
-            root.RegisterCallback<AttachToPanelEvent>(OnRootAttachedToPanel);
-        }
-
-        private static void OnRootAttachedToPanel(AttachToPanelEvent evt)
-        {
-            var target = evt.currentTarget as VisualElement;
-            target?.UnregisterCallback<AttachToPanelEvent>(OnRootAttachedToPanel);
-            if (evt.destinationPanel?.visualTree != null)
-                ToolkitDropdownPopupStyles.EnsureApplied(evt.destinationPanel.visualTree);
-        }
-
-        private void ApplyStyleSheets()
-        {
-            if (Root == null || _styleSheets == null)
-                return;
-
-            foreach (var sheet in _styleSheets)
-            {
-                if (sheet != null && !Root.styleSheets.Contains(sheet))
-                    Root.styleSheets.Add(sheet);
-            }
         }
     }
 }

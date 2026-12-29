@@ -18,6 +18,12 @@ namespace Core.Presentation.MVVM.Views.Settings
 
         public override bool IsPersistent => true;
 
+        protected override void OnApplicationQuit()
+        {
+            base.OnApplicationQuit();
+            Root?.RemoveFromHierarchy();
+        }
+
         protected override void BindPanel(ref DisposableBag disposables)
         {
             Bind(Root?.Q<Button>("dim-button"), ViewModel.CloseCommand, ref disposables);
