@@ -23,30 +23,37 @@ namespace Core.Infrastructure.Popup
             _poolContainer = poolContainer;
             _maxSize = maxSize;
 
-            for (var i = 0; i < initialSize; i++)
-                CreateInstance();
+            for (var i = 0; i < Math.Min(initialSize, _maxSize); i++)
+            {
+                var popup = CreateInstance();
+                if (popup == null) break;
+                _inactive.Push(popup);
+            }
         }
 
         public IPopup Get()
         {
-            PopupBase popup;
-
-            if (_inactive.Count > 0)
+            while (_inactive.TryPop(out var free))
             {
-                popup = _inactive.Pop();
-            }
-            else if (_active.Count < _maxSize)
-            {
-                popup = CreateInstance();
-            }
-            else
-            {
-                Debug.LogWarning($"PopupPool for {_prefab.name} reached max size ({_maxSize}). Consider increasing max size.");
-                return null;
+                if (free != null)
+                    return Checkout(free);
             }
 
-            if (popup == null) return null;
+            if (_active.Count >= _maxSize)
+                _active.RemoveWhere(static popup => popup == null);
 
+            if (_active.Count < _maxSize)
+            {
+                var popup = CreateInstance();
+                return popup != null ? Checkout(popup) : null;
+            }
+
+            Debug.LogWarning($"PopupPool for {_prefab.name} reached max size ({_maxSize}). Consider increasing max size.");
+            return null;
+        }
+
+        private IPopup Checkout(PopupBase popup)
+        {
             _active.Add(popup);
             popup.OnGetFromPool();
             return popup;
@@ -55,13 +62,15 @@ namespace Core.Infrastructure.Popup
         public void Return(IPopup popup)
         {
             if (popup is not PopupBase popupBase) return;
-            if (!_active.Contains(popupBase)) return;
+            if (!_active.Remove(popupBase) || popupBase == null) return;
 
-            _active.Remove(popupBase);
             popupBase.OnReturnToPool();
+            if (popupBase == null) return;
             popupBase.gameObject.SetActive(false);
+            if (popupBase == null) return;
             popupBase.transform.SetParent(_poolContainer);
-            _inactive.Push(popupBase);
+            if (popupBase != null)
+                _inactive.Push(popupBase);
         }
 
         public void Clear()
@@ -94,7 +103,6 @@ namespace Core.Infrastructure.Popup
                 return null;
             }
 
-            _inactive.Push(popup);
             return popup;
         }
     }

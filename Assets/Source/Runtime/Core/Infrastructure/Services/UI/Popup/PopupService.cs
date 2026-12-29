@@ -4,26 +4,19 @@ using Core.Abstractions.MVVM.Canvas;
 using Core.Abstractions.Popup;
 using Core.Abstractions.Services.Input;
 using Core.Domain.UI;
-using Core.Infrastructure.Extensions;
 using Cysharp.Threading.Tasks;
 using R3;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace Core.Infrastructure.Popup
 {
     public class PopupService : IPopupService, IDisposable
     {
-        private readonly ICanvasProvider _canvasProvider;
         private readonly IInputService _inputService;
-        private readonly IPopupPoolFactory _poolFactory;
-        private readonly Dictionary<Type, GameObject> _prefabs = new();
-        private readonly Dictionary<Type, IPopupPool> _pools = new();
+        private readonly PopupPoolRegistry _poolRegistry;
+        private readonly PopupCanvas _canvas;
         private readonly List<IPopup> _activePopups = new();
         private readonly Dictionary<IPopup, IPopupPool> _popupPoolMap = new();
-        private readonly Transform _poolContainer;
-        private RectTransform _overlayCanvasRect;
-        private bool _ownsOverlayCanvas;
         private IDisposable _cancelSubscription;
 
         public IReadOnlyCollection<IPopup> ActivePopups => _activePopups;
@@ -36,87 +29,29 @@ namespace Core.Infrastructure.Popup
             IPopupPoolFactory poolFactory,
             IInputService inputService = null)
         {
-            _canvasProvider = canvasProvider;
-            _poolFactory = poolFactory;
             _inputService = inputService;
+            _poolRegistry = new PopupPoolRegistry(poolFactory);
 
-            var poolGo = new GameObject("[PopupPool]");
-            poolGo.SetActive(true);
-            if (UnityEngine.Application.isPlaying)
-                UnityEngine.Object.DontDestroyOnLoad(poolGo);
-            _poolContainer = poolGo.transform;
-
-            InitializeOverlayCanvas();
-            SubscribeToInput();
+            _canvas = new PopupCanvas(canvasProvider);
+            if (_inputService != null)
+                _cancelSubscription = _inputService.OnCancel
+                    .Subscribe(this,static (_, self) => self.HideTopPopup());
         }
 
-        private void SubscribeToInput()
-        {
-            if (_inputService == null) return;
-            
-            _cancelSubscription = _inputService.OnCancel
-                .Subscribe(this,static (_, self) => self.HideTopPopup());
-        }
-
-        public void HideTopPopup()
-        {
-            HideTopPopupAsync().Forget();
-        }
+        public void HideTopPopup() => HideTopPopupAsync().Forget();
 
         public async UniTask HideTopPopupAsync()
         {
             if (_activePopups.Count == 0) return;
             
-            var topPopup = _activePopups[^1];
-            await HideAsync(topPopup);
+            await HideAsync(_activePopups[^1]);
         }
 
-        private void InitializeOverlayCanvas()
-        {
-            var overlayCanvas = _canvasProvider?.GetCanvas(CanvasLayer.Overlay);
-
-            if (overlayCanvas == null)
-            {
-                var canvasGo = new GameObject("[PopupOverlay]");
-                overlayCanvas = canvasGo.AddComponent<UnityEngine.Canvas>();
-                overlayCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                overlayCanvas.sortingOrder = 999;
-
-                var scaler = canvasGo.AddComponent<CanvasScaler>();
-                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-                scaler.referenceResolution = new Vector2(1920, 1080);
-                scaler.matchWidthOrHeight = 0.5f;
-
-                canvasGo.AddComponent<GraphicRaycaster>();
-
-                if (UnityEngine.Application.isPlaying)
-                    UnityEngine.Object.DontDestroyOnLoad(canvasGo);
-
-                _ownsOverlayCanvas = true;
-            }
-
-            _overlayCanvasRect = overlayCanvas.GetComponent<RectTransform>();
-        }
-
-        private Vector2 GetMouseScreenPosition()
-        {
-            return _inputService?.MouseScreenPosition ?? Vector2.zero;
-        }
+        private Vector2 GetMouseScreenPosition() => _inputService?.MouseScreenPosition ?? Vector2.zero;
 
         public void RegisterPrefab<TPopup>(GameObject prefab) where TPopup : class, IPopup
         {
-            if (prefab == null)
-                throw new ArgumentNullException(nameof(prefab));
-
-            var popupType = typeof(TPopup);
-            
-            if (prefab.GetComponent<TPopup>() == null)
-            {
-                Debug.LogError($"Prefab {prefab.name} does not have component of type {popupType.Name}");
-                return;
-            }
-
-            _prefabs[popupType] = prefab;
+            _poolRegistry.RegisterPrefab<TPopup>(prefab);
         }
 
         public async UniTask<TPopup> ShowAsync<TPopup, TData>(
@@ -139,22 +74,10 @@ namespace Core.Infrastructure.Popup
             return popup as TPopup;
         }
 
-        public async UniTask<IPopup> ShowFromPrefabAsync(
+        public UniTask<IPopup> ShowFromPrefabAsync(
             GameObject prefab,
             RectTransform target,
-            PopupShowParams showParams = null)
-        {
-            if (prefab == null) return null;
-
-            var popupComponent = prefab.GetComponent<PopupBase>();
-            if (popupComponent == null) return null;
-
-            var popupType = popupComponent.GetType();
-            
-            _prefabs.TryAdd(popupType, prefab);
-
-            return await ShowInternalAsync(popupType, target, showParams);
-        }
+            PopupShowParams showParams = null) => ShowFromPrefabAsync(prefab, target, null, showParams);
 
         public async UniTask<IPopup> ShowFromPrefabAsync(
             GameObject prefab,
@@ -162,13 +85,8 @@ namespace Core.Infrastructure.Popup
             IPopupData data,
             PopupShowParams showParams = null)
         {
-            if (prefab == null) return null;
-
-            var popupComponent = prefab.GetComponent<PopupBase>();
-            if (popupComponent == null) return null;
-
-            var popupType = popupComponent.GetType();
-            _prefabs.TryAdd(popupType, prefab);
+            var popupType = _poolRegistry.GetOrRegisterPrefab(prefab);
+            if (popupType == null) return null;
 
             return await ShowInternalAsync(popupType, target, showParams, data);
         }
@@ -179,12 +97,16 @@ namespace Core.Infrastructure.Popup
             PopupShowParams showParams,
             IPopupData data = null)
         {
+            if (!ValidateTarget(target)) return null;
             showParams ??= PopupShowParams.Default();
 
             if (showParams.Exclusive && _activePopups.Count > 0)
+            {
                 await HideAllAsync();
+                if (!ValidateTarget(target)) return null;
+            }
 
-            var pool = GetOrCreatePool(popupType);
+            var pool = _poolRegistry.GetOrCreatePool(popupType);
 
             if (pool == null)
             {
@@ -199,34 +121,8 @@ namespace Core.Infrastructure.Popup
                 return null;
             }
 
-            if (target == null)
-            {
-                Debug.LogError($"[PopupService] Target is NULL! Cannot show popup.");
-                return null;
-            }
-
             if (popup.RectTransform != null)
-            {
-                var parentTransform = _overlayCanvasRect != null
-                    ? (Transform)_overlayCanvasRect
-                    : target;
-                popup.RectTransform.SetParent(parentTransform, false);
-                popup.RectTransform.gameObject.SetActive(true);
-                popup.RectTransform.SetAsLastSibling();
-
-                var canvasRect = _overlayCanvasRect
-                    ?? target.GetComponentInParent<UnityEngine.Canvas>()?.GetComponent<RectTransform>();
-                if (canvasRect != null)
-                    popup.SetCanvasRect(canvasRect);
-
-                popup.SetMousePositionProvider(GetMouseScreenPosition);
-                popup.SetTarget(target);
-
-                if (data != null)
-                    popup.SetData(data);
-
-                popup.UpdatePosition(showParams);
-            }
+                _canvas.Prepare(popup, target, showParams, data, GetMouseScreenPosition);
 
             if (showParams.ShowDelay > 0)
                 await UniTask.Delay(TimeSpan.FromSeconds(showParams.ShowDelay), ignoreTimeScale: true);
@@ -241,12 +137,20 @@ namespace Core.Infrastructure.Popup
             return popup;
         }
 
+        private static bool ValidateTarget(RectTransform target)
+        {
+            if (target != null) return true;
+            Debug.LogError("[PopupService] Target is NULL! Cannot show popup.");
+            return false;
+        }
+
         public async UniTask HideAsync(IPopup popup)
         {
             if (popup == null || !_activePopups.Contains(popup))
                 return;
 
-            await popup.HideAsync();
+            if (popup is not UnityEngine.Object unityPopup || unityPopup != null)
+                await popup.HideAsync();
 
             _activePopups.Remove(popup);
 
@@ -256,10 +160,7 @@ namespace Core.Infrastructure.Popup
             PopupHidden?.Invoke(popup);
         }
 
-        public void HideAll()
-        {
-            HideAllAsync().Forget();
-        }
+        public void HideAll() => HideAllAsync().Forget();
 
         public async UniTask HideAllAsync()
         {
@@ -272,41 +173,18 @@ namespace Core.Infrastructure.Popup
             await UniTask.WhenAll(hideTasks);
         }
 
-        private IPopupPool GetOrCreatePool(Type popupType)
-        {
-            if (_pools.TryGetValue(popupType, out var existingPool))
-                return existingPool;
-
-            if (!_prefabs.TryGetValue(popupType, out var prefab))
-            {
-                Debug.LogError($"No prefab registered for popup type {popupType.Name}. Call RegisterPrefab<{popupType.Name}>() first.");
-                return null;
-            }
-
-            var pool = _poolFactory.CreatePool(prefab, _poolContainer);
-            _pools[popupType] = pool;
-            return pool;
-        }
-
         public void Dispose()
         {
             _cancelSubscription?.Dispose();
             
             HideAll();
             
-            foreach (var pool in _pools.Values)
-                pool.Clear();
-            
-            _pools.Clear();
-            _prefabs.Clear();
+            _poolRegistry.Clear();
             _activePopups.Clear();
             _popupPoolMap.Clear();
 
-            if (_poolContainer != null)
-                _poolContainer.gameObject.SafeDestroy();
-
-            if (_ownsOverlayCanvas && _overlayCanvasRect != null)
-                _overlayCanvasRect.gameObject.SafeDestroy();
+            _poolRegistry.DestroyContainer();
+            _canvas.Destroy();
         }
     }
 }

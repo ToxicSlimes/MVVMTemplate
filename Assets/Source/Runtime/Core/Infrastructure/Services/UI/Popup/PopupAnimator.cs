@@ -43,21 +43,7 @@ namespace Core.Infrastructure.Popup
         {
             if (_canvasGroup == null) return this;
 
-            var canvasGroup = _canvasGroup;
-            _motionBuilders.Add(() =>
-            {
-                if (canvasGroup == null) return default;
-                canvasGroup.alpha = from;
-                return LMotion.Create(from, to, duration)
-                    .WithScheduler(MotionScheduler.UpdateIgnoreTimeScale)
-                    .WithEase(ease)
-                    .WithDelay(_globalDelay)
-                    .Bind(alpha =>
-                    {
-                        if (canvasGroup != null)
-                            canvasGroup.alpha = alpha;
-                    });
-            });
+            _motionBuilders.Add(() => PopupMotion.Fade(_canvasGroup, from, to, duration, ease, ref _globalDelay));
             return this;
         }
 
@@ -65,21 +51,7 @@ namespace Core.Infrastructure.Popup
         {
             if (_rectTransform == null) return this;
 
-            var rectTransform = _rectTransform;
-            _motionBuilders.Add(() =>
-            {
-                if (rectTransform == null) return default;
-                rectTransform.localScale = Vector3.one * from;
-                return LMotion.Create(from, to, duration)
-                    .WithScheduler(MotionScheduler.UpdateIgnoreTimeScale)
-                    .WithEase(ease)
-                    .WithDelay(_globalDelay)
-                    .Bind(s =>
-                    {
-                        if (rectTransform != null)
-                            rectTransform.localScale = new Vector3(s, s, 1f);
-                    });
-            });
+            _motionBuilders.Add(() => PopupMotion.Scale(_rectTransform, from, to, duration, ease, ref _globalDelay));
             return this;
         }
 
@@ -97,22 +69,10 @@ namespace Core.Infrastructure.Popup
         {
             if (_rectTransform == null) return this;
 
-            var rectTransform = _rectTransform;
-            var basePosition = rectTransform.anchoredPosition;
+            var basePosition = _rectTransform.anchoredPosition;
 
             _motionBuilders.Add(() =>
-            {
-                if (rectTransform == null) return default;
-                return LMotion.Create(from, to, duration)
-                    .WithScheduler(MotionScheduler.UpdateIgnoreTimeScale)
-                    .WithEase(ease)
-                    .WithDelay(_globalDelay)
-                    .Bind(offset =>
-                    {
-                        if (rectTransform != null)
-                            rectTransform.anchoredPosition = basePosition + offset;
-                    });
-            });
+                PopupMotion.MoveOffset(_rectTransform, basePosition, from, to, duration, ease, _globalDelay));
             return this;
         }
 
@@ -126,17 +86,8 @@ namespace Core.Infrastructure.Popup
         {
             if (_rectTransform == null) return this;
 
-            var rectTransform = _rectTransform;
             _motionBuilders.Add(() =>
-            {
-                if (rectTransform == null) return default;
-                return LMotion.Punch.Create(Vector3.zero, strength, duration)
-                    .WithScheduler(MotionScheduler.UpdateIgnoreTimeScale)
-                    .WithFrequency(frequency)
-                    .WithDampingRatio(dampingRatio)
-                    .WithDelay(_globalDelay)
-                    .BindToLocalPosition(rectTransform);
-            });
+                PopupMotion.Punch(_rectTransform, strength, duration, frequency, dampingRatio, _globalDelay));
             return this;
         }
 
@@ -144,17 +95,8 @@ namespace Core.Infrastructure.Popup
         {
             if (_rectTransform == null) return this;
 
-            var rectTransform = _rectTransform;
             _motionBuilders.Add(() =>
-            {
-                if (rectTransform == null) return default;
-                return LMotion.Shake.Create(Vector3.zero, strength, duration)
-                    .WithScheduler(MotionScheduler.UpdateIgnoreTimeScale)
-                    .WithFrequency(frequency)
-                    .WithDampingRatio(dampingRatio)
-                    .WithDelay(_globalDelay)
-                    .BindToLocalPosition(rectTransform);
-            });
+                PopupMotion.Shake(_rectTransform, strength, duration, frequency, dampingRatio, _globalDelay));
             return this;
         }
 

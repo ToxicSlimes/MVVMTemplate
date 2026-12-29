@@ -38,7 +38,8 @@ namespace Core.Abstractions.Popup
         private Func<IPopupData> _dataProvider;
 
         public IPopup CurrentPopup => _currentPopup;
-        public bool IsShowing => _currentPopup != null && _currentPopup.IsVisible;
+        public bool IsShowing => _currentPopup != null && !IsCurrentPopupDestroyed && _currentPopup.IsVisible;
+        private bool IsCurrentPopupDestroyed => _currentPopup is UnityEngine.Object popup && popup == null;
 
         private void Awake()
         {
@@ -104,15 +105,12 @@ namespace Core.Abstractions.Popup
             if (_popupService == null || _popupPrefab == null)
                 return;
 
-            if (_currentPopup != null)
-            {
-                if (_currentPopup.IsVisible)
-                    return;
+            if (IsCurrentPopupDestroyed)
+                await HideAsync();
+            if (IsShowing) return;
+            _currentPopup = null;
 
-                _currentPopup = null;
-            }
-
-            var showParams = CreateShowParams();
+            var showParams = PopupTriggerParameters.Create(_triggerType, _position, _offset, _screenPadding);
 
             if (_dataProvider != null)
             {
@@ -124,38 +122,31 @@ namespace Core.Abstractions.Popup
                 _currentPopup = await _popupService.ShowFromPrefabAsync(_popupPrefab, _rectTransform, showParams);
             }
 
-            if (_currentPopup != null && _currentPopup.IsVisible && ShouldForceHideAfterAwait())
-            {
-                await _popupService.HideAsync(_currentPopup);
-                _currentPopup = null;
-            }
+            if (IsCurrentPopupDestroyed || (IsShowing && ShouldForceHideAfterAwait()))
+                await HideAsync();
         }
 
-        private bool ShouldForceHideAfterAwait()
-        {
-            if (!isActiveAndEnabled)
-                return true;
-
-            if (_triggerType == PopupTriggerType.Hover && !_isPointerOver)
-                return true;
-
-            return false;
-        }
+        private bool ShouldForceHideAfterAwait() =>
+            !isActiveAndEnabled || (_triggerType == PopupTriggerType.Hover && !_isPointerOver);
 
         public async UniTask HideAsync()
         {
-            if (_currentPopup == null || !_currentPopup.IsVisible)
+            var destroyed = IsCurrentPopupDestroyed;
+            if (!destroyed && !IsShowing)
                 return;
 
+            var popup = _currentPopup;
+            if (destroyed) _currentPopup = null;
             if (_popupService != null)
-                await _popupService.HideAsync(_currentPopup);
+                await _popupService.HideAsync(popup);
 
-            _currentPopup = null;
+            if (ReferenceEquals(_currentPopup, popup))
+                _currentPopup = null;
         }
 
         private async UniTask Toggle()
         {
-            if (_currentPopup != null && _currentPopup.IsVisible)
+            if (IsShowing)
                 await HideAsync();
             else
                 await ShowAsync();
@@ -199,19 +190,6 @@ namespace Core.Abstractions.Popup
                 return destroyCancellationToken;
 
             return _enableCts.Token;
-        }
-
-        private PopupShowParams CreateShowParams()
-        {
-            var showParams = new PopupShowParams()
-                .SetPosition(_position)
-                .SetOffset(_offset)
-                .SetScreenPadding(_screenPadding);
-
-            if (_triggerType == PopupTriggerType.Hover)
-                showParams.SetExclusive();
-
-            return showParams;
         }
     }
 }
