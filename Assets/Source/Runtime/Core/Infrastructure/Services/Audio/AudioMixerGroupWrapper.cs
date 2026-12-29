@@ -45,14 +45,7 @@ namespace Core.Infrastructure.Services.Audio
                 return null;
 
             var wrapper = _sources[0];
-
-            if (wrapper.Source.isPlaying)
-            {
-                wrapper.Source.Stop();
-                wrapper.Source.clip = null;
-            }
-
-            wrapper.IsActive = false;
+            wrapper.Stop();
             return wrapper;
         }
 
@@ -77,6 +70,12 @@ namespace Core.Infrastructure.Services.Audio
         {
             foreach (var wrapper in _sources)
                 wrapper.Source.mute = muted;
+        }
+
+        internal void StopMusic()
+        {
+            foreach (var wrapper in _sources)
+                if (wrapper.IsMusic) wrapper.Stop();
         }
     }
 }
