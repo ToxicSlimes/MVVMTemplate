@@ -8,6 +8,7 @@ namespace Core.Network.FusionAdapter.Messaging
     {
         Direct = 0,
         RelayToAll = 1,
-        RelayToPlayer = 2
+        RelayToPlayer = 2,
+        SharedStream = 3
     }
 }

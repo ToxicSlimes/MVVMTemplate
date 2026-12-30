@@ -18,7 +18,7 @@ namespace Core.Network.FusionAdapter.Messaging
 
         private const int ReliableRpcPayloadOverhead = 3 * sizeof(int);
 
-        private static bool FitsReliable(int payloadLength) =>
+        internal static bool FitsReliable(int payloadLength) =>
             payloadLength <= RpcAttribute.MaxPayloadSize - ReliableRpcPayloadOverhead;
 
         [Rpc(Channel = RpcChannel.ReliableLargeData, TickAligned = false, InvokeLocal = false)]

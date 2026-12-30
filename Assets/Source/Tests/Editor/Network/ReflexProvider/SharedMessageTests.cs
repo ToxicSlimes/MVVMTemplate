@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.Serialization;
 using System.Text;
@@ -152,6 +153,46 @@ namespace Core.Tests.Network.ReflexProvider
             }
         }
 
+        [TestCase(NetworkMessageRoute.SharedStream, true, 1)]
+        [TestCase(NetworkMessageRoute.Direct, true, 0)]
+        [TestCase(NetworkMessageRoute.SharedStream, false, 0)]
+        public void SharedStreamDeliversOnlyBinaryMessageFromActiveSource(NetworkMessageRoute route, bool active, int expected)
+        {
+            var runner = CreateRunner(GameMode.Shared);
+            var simulationField = typeof(NetworkRunner).GetField("_simulation", InstancePrivate);
+            try
+            {
+                var type = simulationField.FieldType;
+                var simulation = FormatterServices.GetUninitializedObject(type.GetNestedType("Server", BindingFlags.NonPublic | BindingFlags.Public));
+                var players = new HashSet<PlayerRef>();
+                if (active) players.Add(Remote);
+                type.GetField("_players", InstancePrivate).SetValue(simulation, players);
+                simulationField.SetValue(runner, simulation);
+                var accessor = new RunnerAccessor { Runner = runner, IsRunning = true };
+                using var messenger = new FusionMessenger(accessor, null);
+                var count = 0;
+                using var binary = messenger.Subscribe<BinaryProbe>((sender, message) =>
+                {
+                    Assert.That(sender.Raw, Is.EqualTo(Remote.RawEncoded));
+                    Assert.That(message.Value, Is.EqualTo(17));
+                    count++;
+                });
+                using var json = messenger.Subscribe<ProbeMessage>((_, _) => count++);
+                var binaryId = new NetworkMessageRegistry().Register(typeof(BinaryProbe));
+                var receiver = PlayerRef.FromEncoded(3);
+                accessor.Callbacks.OnReliableDataReceived(runner, receiver,
+                    ReliableKey.FromInts(0x46534D47, binaryId, 1 << 8 | (int)route, Remote.RawEncoded), new byte[] { 17, 0, 0, 0 });
+                accessor.Callbacks.OnReliableDataReceived(runner, receiver,
+                    ReliableKey.FromInts(0x46534D47, TypeId, 2 << 8 | (int)route, Remote.RawEncoded), Payload);
+                Assert.That(count, Is.EqualTo(expected));
+            }
+            finally
+            {
+                simulationField.SetValue(runner, null);
+                Object.DestroyImmediate(runner.gameObject);
+            }
+        }
+
         private static void ReceiveShared(FusionMessenger messenger, NetworkRunner runner, PlayerRef source, bool authorityOnly)
         {
             var receive = typeof(FusionMessenger).GetMethod("ReceiveShared", InstancePrivate);
@@ -173,6 +214,15 @@ namespace Core.Tests.Network.ReflexProvider
             public bool IsRunning { get; set; }
             public INetworkRunnerCallbacks Callbacks { get; private set; }
             public void RegisterCallbacks(INetworkRunnerCallbacks callbacks) => Callbacks = callbacks;
+        }
+
+        private sealed class BinaryProbe : IBinaryNetworkMessage
+        {
+            public int Value;
+
+            public void Write(BinaryWriter writer) => writer.Write(Value);
+
+            public void Read(BinaryReader reader) => Value = reader.ReadInt32();
         }
 
         private sealed class ProbeMessage : INetworkMessage

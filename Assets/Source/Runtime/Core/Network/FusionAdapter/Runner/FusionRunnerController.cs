@@ -22,6 +22,7 @@ namespace Core.Network.FusionAdapter.Runner
     public sealed class FusionRunnerController : FusionCallbacksBase, INetworkRunnerController, INetworkRunnerAccessor
     {
         private const string RunnerObjectName = "NetworkRunner";
+        private const int SharedTickRate = 32;
 
         private readonly FusionRunnerStart _start;
         private readonly FusionRunnerShutdown _shutdown;
@@ -196,6 +197,7 @@ namespace Core.Network.FusionAdapter.Runner
                         _owner._acceptConnection = request.AcceptConnection;
                         _owner._playerConnected = request.PlayerConnected;
                         result = (await origin.StartGame(args)).ToCore();
+                        if (result.IsOk && request.Mode == NetworkMode.Shared) origin.ReliableDataSendRate = origin.TickRate;
                     }
                     catch (Exception error)
                     {
@@ -248,6 +250,18 @@ namespace Core.Network.FusionAdapter.Runner
                 }
             }
 
+            private static NetworkProjectConfig BuildSharedConfig()
+            {
+                var source = NetworkProjectConfig.Global;
+                var config = JsonUtility.FromJson<NetworkProjectConfig>(JsonUtility.ToJson(source));
+                config.PrefabTable = source.PrefabTable;
+                config.Simulation.TickRateSelection = new TickRate.Selection
+                {
+                    Client = SharedTickRate, ClientSendInterval = 1, ServerTickInterval = 1, ServerSendInterval = 1
+                };
+                return config;
+            }
+
             private StartGameArgs BuildStartGameArgs(NetworkStartRequest request, CancellationToken cancellationToken)
             {
                 var args = new StartGameArgs
@@ -262,6 +276,8 @@ namespace Core.Network.FusionAdapter.Runner
                     EnableClientSessionCreation = request.EnableClientSessionCreation,
                     StartGameCancellationToken = cancellationToken
                 };
+
+                if (request.Mode == NetworkMode.Shared) args.Config = BuildSharedConfig();
 
                 if (request.PlayerCount > 0)
                 {

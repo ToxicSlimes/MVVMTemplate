@@ -14,6 +14,7 @@ namespace Core.Network.FusionAdapter.Messaging
         private readonly ILogger _logger;
         private readonly Func<NetworkRunner, bool> _isCurrent;
         private readonly Action<NetworkRunner, int, NetworkPlayerId, byte[]> _dispatch;
+        private int _streamId;
 
         internal FusionMessageRouter(ILogger logger, Func<NetworkRunner, bool> isCurrent,
             Action<NetworkRunner, int, NetworkPlayerId, byte[]> dispatch)
@@ -46,7 +47,7 @@ namespace Core.Network.FusionAdapter.Messaging
             if (_isCurrent(runner)) _dispatch(runner, typeId, runner.LocalPlayer.ToCore(), payload);
         }
 
-        internal void SendToPlayer(NetworkRunner runner, int typeId, NetworkPlayerId targetPlayer, byte[] payload)
+        internal void SendToPlayer(NetworkRunner runner, int typeId, NetworkPlayerId targetPlayer, byte[] payload, bool binary)
         {
             var target = targetPlayer.ToFusion();
 
@@ -58,7 +59,12 @@ namespace Core.Network.FusionAdapter.Messaging
 
             if (runner.GameMode == GameMode.Shared)
             {
-                if (target.IsRealPlayer) SharedMessageRpc.Send(runner, target, typeId, payload, false);
+                if (!target.IsRealPlayer) return;
+                if (binary && !SharedMessageRpc.FitsReliable(payload.Length))
+                    runner.SendReliableDataToPlayer(target,
+                        BuildStreamKey(typeId, runner.LocalPlayer, unchecked(++_streamId)), payload);
+                else
+                    SharedMessageRpc.Send(runner, target, typeId, payload, false);
                 return;
             }
 
@@ -142,6 +148,15 @@ namespace Core.Network.FusionAdapter.Messaging
         /// </summary>
         private static ReliableKey BuildDirectKey(int typeId, PlayerRef origin) =>
             BuildKey(typeId, NetworkMessageRoute.Direct, origin.RawEncoded);
+
+        /// <summary>
+        /// В Shared колбэк потока сообщает получателя, а не отправителя, поэтому отправитель едет в ключе.
+        /// Транспорт его не подтверждает: подлинность содержимого проверяет подписчик.
+        /// </summary>
+        internal static ReliableKey BuildStreamKey(int typeId, PlayerRef origin, int streamId) =>
+            ReliableKey.FromInts(ChannelMagic, typeId, unchecked(streamId << 8) | (int)NetworkMessageRoute.SharedStream, origin.RawEncoded);
+
+        internal static bool IsStream(int routeCode) => (routeCode & 0xFF) == (int)NetworkMessageRoute.SharedStream;
 
         internal static PlayerRef ResolveOrigin(
             NetworkRunner runner,

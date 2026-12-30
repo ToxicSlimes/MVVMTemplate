@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using Core.Network.Abstractions.Messaging;
 using Core.Network.Abstractions.Services;
@@ -39,7 +40,7 @@ namespace Core.Network.FusionAdapter.Messaging
         {
             var runner = RequireRunner();
             var typeId = _registry.Register(typeof(TMessage));
-            var payload = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(message));
+            var payload = Encode(message);
 
             switch (target.Kind)
             {
@@ -48,7 +49,7 @@ namespace Core.Network.FusionAdapter.Messaging
                     break;
 
                 case NetworkTargetKind.Player:
-                    _router.SendToPlayer(runner, typeId, target.Player, payload);
+                    _router.SendToPlayer(runner, typeId, target.Player, payload, message is IBinaryNetworkMessage);
                     break;
 
                 default:
@@ -85,7 +86,7 @@ namespace Core.Network.FusionAdapter.Messaging
 
         protected override void OnReliableDataReceived(NetworkRunner runner, PlayerRef player, ReliableKey key, ReadOnlySpan<byte> data)
         {
-            if (!IsCurrent(runner) || runner.GameMode == GameMode.Shared) return;
+            if (!IsCurrent(runner)) return;
             key.GetInts(out var magic, out var typeId, out var routeCode, out var routeArg);
 
             if (magic != FusionMessageRouter.ChannelMagic)
@@ -94,6 +95,14 @@ namespace Core.Network.FusionAdapter.Messaging
             }
 
             var payload = data.ToArray();
+
+            if (runner.GameMode == GameMode.Shared)
+            {
+                if (FusionMessageRouter.IsStream(routeCode) &&
+                    _registry.TryResolve(typeId, out var type) && typeof(IBinaryNetworkMessage).IsAssignableFrom(type))
+                    ReceiveShared(runner, PlayerRef.FromEncoded(routeArg), false, typeId, payload);
+                return;
+            }
 
             switch ((NetworkMessageRoute)routeCode)
             {
@@ -135,7 +144,7 @@ namespace Core.Network.FusionAdapter.Messaging
                 return;
             }
 
-            var message = JsonConvert.DeserializeObject(Encoding.UTF8.GetString(payload), type);
+            var message = Decode(payload, type);
             var snapshot = list.ToArray();
 
             for (var i = 0; i < snapshot.Length; i++)
@@ -143,6 +152,29 @@ namespace Core.Network.FusionAdapter.Messaging
                 if (!IsCurrent(runner)) return;
                 snapshot[i](sender, message);
             }
+        }
+
+        private static byte[] Encode(INetworkMessage message)
+        {
+            if (message is not IBinaryNetworkMessage binary)
+                return Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(message));
+
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            binary.Write(writer);
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        private static object Decode(byte[] payload, Type type)
+        {
+            if (!typeof(IBinaryNetworkMessage).IsAssignableFrom(type))
+                return JsonConvert.DeserializeObject(Encoding.UTF8.GetString(payload), type);
+
+            var message = (IBinaryNetworkMessage)Activator.CreateInstance(type);
+            using var reader = new BinaryReader(new MemoryStream(payload, false));
+            message.Read(reader);
+            return message;
         }
 
         private bool IsCurrent(NetworkRunner runner) =>
