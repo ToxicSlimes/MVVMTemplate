@@ -1,5 +1,6 @@
 using System;
 using Core.Abstractions.Services;
+using Core.Domain.Audio;
 using Core.Domain.Enums;
 using Core.Domain.Models;
 using Core.Infrastructure.Configs.Audio;
@@ -43,6 +44,17 @@ namespace Core.Infrastructure.Services.Audio
         {
             _playback.Play(sound, randomPitch, position, followTarget, isMusic: false, destroyCancellationToken).Forget();
         }
+
+        public void PlayLocal(SoundSetup setup, Transform followTarget, float volumeScale = 1f)
+        {
+            if (setup == null || setup.PlaybackScope != SoundPlaybackScope.Local)
+                throw new ArgumentException("Expected a local sound setup.", nameof(setup));
+            if (!followTarget || !followTarget.gameObject.activeInHierarchy || !(volumeScale > 0f)) return;
+            _playback.Play(setup, false, followTarget.position, followTarget, false, destroyCancellationToken,
+                Mathf.Clamp01(volumeScale)).Forget();
+        }
+
+        public void StopLocal(Transform followTarget) => _playback.Sources.StopLocal(followTarget);
 
         public void PlayMusic(SoundType music)
         {

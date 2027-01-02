@@ -47,6 +47,13 @@ namespace Core.Infrastructure.Services.Audio
                 return;
             }
 
+            await Play(soundSetup, randomPitch, position, followTarget, isMusic, ct, 1f);
+        }
+
+        internal async UniTask Play(SoundSetup soundSetup, bool randomPitch, Vector3 position, Transform followTarget,
+            bool isMusic, CancellationToken ct, float volumeScale)
+        {
+            var soundType = soundSetup.Id;
             if (soundSetup.Clips == null || soundSetup.Clips.Count == 0)
             {
                 Debug.LogWarning($"[AudioService] Sound {soundType} has no clips");
@@ -90,7 +97,7 @@ namespace Core.Infrastructure.Services.Audio
                 ConfigureSource(source, soundSetup);
                 var clip = await _clips.LoadAsync(clipEntry);
                 if (!IsCurrent() || ct.IsCancellationRequested || source == null ||
-                    (!useGlobalSource && followsTarget && followTarget == null)) return;
+                    (!useGlobalSource && followsTarget && (!followTarget || !followTarget.gameObject.activeInHierarchy))) return;
 
                 if (clip == null)
                 {
@@ -99,7 +106,7 @@ namespace Core.Infrastructure.Services.Audio
                 }
 
                 var playPosition = followTarget != null ? followTarget.position : position;
-                PlayClip(clip, source, soundSetup.Volume, playPosition, groupSetup.Loop);
+                PlayClip(clip, source, soundSetup.Volume * volumeScale, playPosition, groupSetup.Loop);
                 if (wrapper != null) wrapper.IsPending = false;
                 if (!useGlobalSource && !groupSetup.Loop)
                     _owner.StartCoroutine(Sources.ReleaseWhenDone(source));

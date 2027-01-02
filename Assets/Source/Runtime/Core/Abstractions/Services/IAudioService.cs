@@ -1,4 +1,5 @@
 using System;
+using Core.Domain.Audio;
 using Core.Domain.Enums;
 using UnityEngine;
 
@@ -22,6 +23,8 @@ namespace Core.Abstractions.Services
         event Action<bool> SfxMutedChanged;
 
         void Play(SoundType sound, bool randomPitch = true, Vector3 position = default, Transform followTarget = null);
+        void PlayLocal(SoundSetup setup, Transform followTarget, float volumeScale = 1f);
+        void StopLocal(Transform followTarget);
         void PlayMusic(SoundType music);
         void StopMusic();
         void StopAll();

@@ -82,6 +82,41 @@ namespace Core.Tests
         }
 
         [UnityTest]
+        public IEnumerator LocalGainAndPendingStopAreIsolatedAcrossWearers()
+        {
+            var first = new GameObject("First");
+            var second = new GameObject("Second");
+            try
+            {
+                var setup = _sounds.SoundSetups[0];
+                setup.PlaybackScope = SoundPlaybackScope.Local;
+                setup.Volume = .4f;
+                Core.Abstractions.Services.IAudioService service = _audio;
+                service.PlayLocal(setup, first.transform, 0f);
+                Assert.That(first.transform.childCount, Is.Zero);
+                service.PlayLocal(setup, first.transform, 1f);
+                service.PlayLocal(setup, second.transform, .25f);
+                Assert.That(first.transform.childCount, Is.EqualTo(1));
+                service.StopLocal(first.transform);
+                first.SetActive(false);
+                first.SetActive(true);
+                yield return CompleteLoad();
+                Assert.That(first.transform.childCount, Is.Zero);
+                var source = second.GetComponentInChildren<AudioSource>();
+                Assert.That(source.clip, Is.SameAs(_delayed));
+                Assert.That(source.volume, Is.EqualTo(.1f).Within(.0001f));
+                Assert.That(setup.Volume, Is.EqualTo(.4f));
+                service.StopLocal(second.transform);
+                Assert.That(second.transform.childCount, Is.Zero);
+            }
+            finally
+            {
+                Object.DestroyImmediate(first);
+                Object.DestroyImmediate(second);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator PendingChannelStaysReservedAcrossTick()
         {
             _audio.Play(SoundType.Music_MainMenu);

@@ -136,6 +136,17 @@ namespace Core.Infrastructure.Services.Audio
             CleanupLocalSource(source);
         }
 
+        internal void StopLocal(Transform followTarget)
+        {
+            if (!followTarget || _localSources.Count == 0) return;
+            _localSources.RemoveWhere(source =>
+            {
+                if (!source || source.transform.parent != followTarget) return false;
+                DestroyLocalSource(source);
+                return true;
+            });
+        }
+
         private void StopLocalSources()
         {
             foreach (var source in _localSources)
